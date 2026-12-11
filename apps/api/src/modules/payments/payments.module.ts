@@ -1,7 +1,8 @@
-import { BadRequestException, Body, Controller, Headers, HttpCode, Module, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Headers, HttpCode, Module, NotFoundException, Param, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { buildOrderCaptureLedgerEntries } from '@nightbite/business-rules';
 import { refundRequestSchema } from '@nightbite/validation';
 import { DatabaseService } from '../../common/db/database.module.js';
 import { AuthGuard } from '../../common/guards/auth.guard.js';
@@ -12,10 +13,6 @@ import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
 export class PaymentsController {
   constructor(private readonly db: DatabaseService) {}
 
-  /**
-   * Signed payment webhook handler (Razorpay / Cashfree / Sandbox).
-   * Never trusts client payment callbacks; verifies HMAC-SHA256 & enforces replay idempotency.
-   */
   @Post('webhooks/:provider')
   @HttpCode(200)
   async handleWebhook(
@@ -101,6 +98,67 @@ export class PaymentsController {
                VALUES ($1, 'PAYMENT_PENDING', 'CONFIRMED', 'Verified payment webhook received')`,
               [payment.order_id],
             );
+
+            // Post balanced double-entry ledger transaction
+            const orderInfo = await client.query<{
+              order_number: string;
+              discount_paise: string;
+              delivery_fee_paise: string;
+            }>(`SELECT order_number, discount_paise, delivery_fee_paise FROM orders WHERE id = $1`, [payment.order_id]);
+            const fgInfo = await client.query<{
+              source_type: string;
+              partner_id: string | null;
+              subtotal_paise: string;
+              commission_paise: string;
+              partner_net_paise: string;
+            }>(`SELECT source_type, partner_id, subtotal_paise, commission_paise, partner_net_paise FROM fulfillment_groups WHERE order_id = $1`, [
+              payment.order_id,
+            ]);
+            const taxItems = await client.query<{ tax_classification: string; gst_rate_bps: number; line_total_paise: string }>(
+              `SELECT tax_classification, gst_rate_bps, line_total_paise FROM order_items WHERE order_id = $1`,
+              [payment.order_id],
+            );
+
+            const ownedStockGross = fgInfo.rows
+              .filter((g) => g.source_type === 'NIGHTBITE_STOCK')
+              .reduce((s, g) => s + Number(g.subtotal_paise), 0);
+            const partnerRow = fgInfo.rows.find((g) => g.source_type === 'CANTEEN_FRESH');
+            const ownedStockGst = taxItems.rows
+              .filter((t) => t.tax_classification === 'PACKAGED_GOODS_GST')
+              .reduce((s, t) => s + Math.round((Number(t.line_total_paise) * t.gst_rate_bps) / (10000 + t.gst_rate_bps)), 0);
+            const sec95Gst = taxItems.rows
+              .filter((t) => t.tax_classification === 'ECO_SEC_9_5_RESTAURANT')
+              .reduce((s, t) => s + Math.round((Number(t.line_total_paise) * t.gst_rate_bps) / 10000), 0);
+
+            const drafts = buildOrderCaptureLedgerEntries({
+              totalCapturedPaise: Number(payment.amount_paise),
+              ownedStockGrossPaise: ownedStockGross,
+              ownedStockGstPaise: ownedStockGst,
+              partnerGrossPaise: partnerRow ? Number(partnerRow.subtotal_paise) : 0,
+              partnerCommissionPaise: partnerRow ? Number(partnerRow.commission_paise) : 0,
+              partnerNetPayablePaise: partnerRow ? Number(partnerRow.partner_net_paise) : 0,
+              sec95GstPaise: sec95Gst,
+              deliveryFeePaise: Number(orderInfo.rows[0]!.delivery_fee_paise),
+              discountPaise: Number(orderInfo.rows[0]!.discount_paise),
+              partnerId: partnerRow?.partner_id ?? null,
+            });
+
+            const txRes = await client.query<{ id: string }>(
+              `INSERT INTO ledger_transactions (reference_type, reference_id, description)
+               VALUES ('payment_capture', $1, $2) ON CONFLICT DO NOTHING RETURNING id`,
+              [payment.id, `Payment captured for ${orderInfo.rows[0]!.order_number}`],
+            );
+            if (txRes.rowCount! > 0) {
+              const txId = txRes.rows[0]!.id;
+              for (const d of drafts) {
+                await client.query(
+                  `INSERT INTO ledger_entries (transaction_id, account_id, entry_side, amount_paise, partner_id)
+                   SELECT $1, id, $3, $4, $5 FROM ledger_accounts WHERE code = $2`,
+                  [txId, d.accountCode, d.side, d.amountPaise, d.partnerId ?? null],
+                );
+              }
+            }
+
             await client.query(
               `INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload_json)
                VALUES ('order', $1, 'ORDER_CONFIRMED', $2::jsonb)`,
@@ -138,6 +196,38 @@ export class PaymentsController {
       throw new BadRequestException({ code: 'REFUND_INVALID', message: 'No eligible captured payment found or amount exceeds limit.' });
     }
     return { refundId: res.rows[0]!.id, status: 'PENDING_APPROVAL' };
+  }
+
+  @Post('refunds/:refundId/approve')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('finance_manager', 'super_admin')
+  async approveRefund(@Req() req: Request, @Param('refundId') refundId: string) {
+    return this.db.withTransaction(async (client) => {
+      const refRes = await client.query<{ id: string; requested_by: string | null; status: string }>(
+        `SELECT id, requested_by, status FROM refunds WHERE id = $1 FOR UPDATE`,
+        [refundId],
+      );
+      if (refRes.rowCount === 0) {
+        throw new NotFoundException({ code: 'REFUND_NOT_FOUND', message: 'Refund not found.' });
+      }
+      const ref = refRes.rows[0]!;
+      if (ref.requested_by === req.principal!.userId) {
+        throw new ForbiddenException({ code: 'DUAL_CONTROL_REQUIRED', message: 'Refund approver cannot be the same user who requested it.' });
+      }
+      if (ref.status !== 'PENDING_APPROVAL') {
+        throw new BadRequestException({ code: 'INVALID_REFUND_STATE', message: 'Refund is not pending approval.' });
+      }
+      await client.query(
+        `UPDATE refunds SET status = 'APPROVED', approved_by = $2 WHERE id = $1`,
+        [refundId, req.principal!.userId],
+      );
+      await client.query(
+        `INSERT INTO audit_logs (actor_id, action, resource_type, resource_id, correlation_id)
+         VALUES ($1, 'REFUND_APPROVED', 'refund', $2, $3)`,
+        [req.principal!.userId, refundId, (req.headers['x-correlation-id'] as string) ?? 'none'],
+      );
+      return { approved: true, refundId };
+    });
   }
 
   private verifyHmacHex(payload: string, secret: string, signatureHex: string): boolean {

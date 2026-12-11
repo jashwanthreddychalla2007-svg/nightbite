@@ -1,19 +1,33 @@
 'use client';
 
 import React, { useState } from 'react';
+import { buildOrderCaptureLedgerEntries } from '@nightbite/business-rules';
 import { formatInrPaise } from '@nightbite/localization';
 import { NbButton } from '@nightbite/web-ui';
 
 export default function FinancePortalPage() {
   const [settlementStatus, setSettlementStatus] = useState<'PENDING_APPROVAL' | 'APPROVED' | 'PAID'>('PENDING_APPROVAL');
+  const [utr, setUtr] = useState('');
 
-  // Clearly labeled synthetic demonstration figures in integer paise
   const gmvPaise = 42000;
   const ownedStockRevenuePaise = 18200;
   const partnerCollectionsPaise = 23800;
-  const commissionRevenuePaise = 2856; // 12% of partnerCollectionsPaise
+  const commissionRevenuePaise = 2856;
   const partnerLiabilityPaise = 20944;
   const deliveryRevenuePaise = 3000;
+
+  const sampleLedger = buildOrderCaptureLedgerEntries({
+    totalCapturedPaise: 46190,
+    ownedStockGrossPaise: ownedStockRevenuePaise,
+    ownedStockGstPaise: 1950,
+    partnerGrossPaise: partnerCollectionsPaise,
+    partnerCommissionPaise: commissionRevenuePaise,
+    partnerNetPayablePaise: partnerLiabilityPaise,
+    sec95GstPaise: 1190,
+    deliveryFeePaise: deliveryRevenuePaise,
+    discountPaise: 0,
+    partnerId: '22222222-2222-4222-8222-222222222201',
+  });
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-8 space-y-6">
@@ -37,16 +51,39 @@ export default function FinancePortalPage() {
       <section className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-bold">Weekly Settlement #STL-DEMO-W50 — Hostel Courtyard Kitchen</h2>
-          <p className="text-xs text-[var(--nb-text-muted)]">Net Payout: {formatInrPaise(partnerLiabilityPaise)} · Status: {settlementStatus}</p>
+          <p className="text-xs text-[var(--nb-text-muted)]">Net Payout: {formatInrPaise(partnerLiabilityPaise)} · Status: {settlementStatus} {utr ? `· UTR: ${utr}` : ''}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
           {settlementStatus === 'PENDING_APPROVAL' && (
             <NbButton size="sm" onClick={() => setSettlementStatus('APPROVED')}>Approve Settlement</NbButton>
           )}
           {settlementStatus === 'APPROVED' && (
-            <NbButton size="sm" onClick={() => setSettlementStatus('PAID')}>Record Payout UTR</NbButton>
+            <>
+              <input value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="Bank UTR Ref" className="rounded-lg border border-[var(--nb-border)] bg-[var(--nb-bg)] px-2.5 py-1.5 text-xs" />
+              <NbButton size="sm" onClick={() => { if (utr.trim()) setSettlementStatus('PAID'); }}>Mark Paid</NbButton>
+            </>
           )}
         </div>
+      </section>
+
+      <section className="overflow-x-auto rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)]">
+        <div className="p-4 border-b border-[var(--nb-border)]">
+          <h2 className="font-bold text-sm">Balanced Double-Entry Journal Preview (Sum Debits = Sum Credits)</h2>
+        </div>
+        <table className="w-full text-left text-xs">
+          <thead className="border-b border-[var(--nb-border)] text-[var(--nb-text-muted)]">
+            <tr><th className="p-3">Ledger Account</th><th className="p-3">Side</th><th className="p-3">Amount</th></tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--nb-border)]">
+            {sampleLedger.map((e, i) => (
+              <tr key={i}>
+                <td className="p-3 font-mono">{e.accountCode}</td>
+                <td className="p-3 font-bold">{e.side}</td>
+                <td className="p-3">{formatInrPaise(e.amountPaise)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
     </main>
   );

@@ -180,3 +180,29 @@ FROM product_variants pv
 JOIN catalog_items ci ON ci.id = pv.catalog_item_id
 WHERE ci.fulfillment_source = 'NIGHTBITE_STOCK'
 ON CONFLICT DO NOTHING;
+
+-- 6. Synthetic Coupons, Collections, Banners, Allergens & Meal Customizations
+INSERT INTO coupons (code, discount_type, discount_value, max_discount_paise, min_order_paise, first_order_only, max_redemptions_per_user, starts_at, ends_at, is_active)
+VALUES
+  ('WELCOME20', 'PERCENT_BPS', 2000, 4000, 9900, TRUE, 1, NOW() - INTERVAL '1 day', NOW() + INTERVAL '90 days', TRUE),
+  ('STUDY50', 'FLAT_PAISE', 2500, 2500, 14900, FALSE, 3, NOW() - INTERVAL '1 day', NOW() + INTERVAL '90 days', TRUE)
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO collections (slug, title, subtitle, collection_type, sort_order) VALUES
+  ('study-session', 'Late-Night Study Fuel', 'Chilled cold brew & crisp snacks ready in minutes', 'STUDY_SESSION', 1),
+  ('student-budget', 'Under ₹85 Student Picks', 'Everyday snacks and instant cups at student-friendly prices', 'STUDENT_BUDGET', 2),
+  ('exam-season', 'Exam-Week Fuel Bundles', 'Combine packaged snacks with hot canteen meals in one cart', 'EXAM_SEASON', 3)
+ON CONFLICT (slug) DO NOTHING;
+
+INSERT INTO collection_items (collection_id, catalog_item_id, sort_order)
+SELECT col.id, ci.id, 1
+FROM collections col, catalog_items ci
+WHERE col.slug = 'study-session' AND ci.sku IN ('NB-BEV-001', 'NB-SNK-001', 'NB-CHO-001')
+ON CONFLICT DO NOTHING;
+
+UPDATE product_variants
+SET customization_schema = '[
+  {"key":"spiceLevel","label":"Spice Level","options":["Mild","Medium","Spicy"]},
+  {"key":"cutlery","label":"Cutlery","options":["No Cutlery (Eco)","Include Spoon/Napkin"]}
+]'::jsonb
+WHERE variant_sku IN ('CT-MEL-001-STD', 'CT-MEL-002-BOWL');

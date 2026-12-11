@@ -13,7 +13,7 @@ export const registerSchema = z.object({
   phoneE164: phoneE164Schema.optional(),
   acceptedTerms: z.literal(true),
   acceptedPrivacy: z.literal(true),
-  marketingOptIn: z.boolean().default(false), // Never preselected
+  marketingOptIn: z.boolean().default(false),
   analyticsOptIn: z.boolean().default(false),
 });
 
@@ -27,7 +27,7 @@ export const updateProfileSchema = z
     fullName: z.string().trim().min(2).max(120).optional(),
     phoneE164: phoneE164Schema.optional(),
   })
-  .strict(); // Rejects mass assignment fields like role or accountStatus
+  .strict();
 
 export const updatePreferencesSchema = z
   .object({
@@ -48,6 +48,12 @@ export const addCartItemSchema = z
   })
   .strict();
 
+export const applyCouponSchema = z
+  .object({
+    couponCode: z.string().trim().toUpperCase().min(3).max(32),
+  })
+  .strict();
+
 export const checkoutCreateOrderSchema = z
   .object({
     campusId: uuidSchema,
@@ -60,9 +66,28 @@ export const checkoutCreateOrderSchema = z
   })
   .strict();
 
+export const cancelOrderSchema = z
+  .object({
+    reason: z.string().trim().min(3).max(240),
+  })
+  .strict();
+
 export const verifyDeliveryOtpSchema = z
   .object({
     otp: z.string().regex(/^\d{6}$/, 'OTP must be 6 digits'),
+  })
+  .strict();
+
+export const receiveInventoryBatchSchema = z
+  .object({
+    warehouseId: uuidSchema,
+    variantId: uuidSchema,
+    supplierId: uuidSchema.optional(),
+    batchCode: z.string().trim().min(3).max(64),
+    manufacturedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    unitCostPaise: z.number().int().nonnegative(),
+    quantityReceived: z.number().int().positive().max(10000),
   })
   .strict();
 
@@ -110,4 +135,4 @@ export const ALLOWED_SUPPORT_MIME_TYPES = new Set([
   'image/webp',
   'application/pdf',
 ]);
-export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;

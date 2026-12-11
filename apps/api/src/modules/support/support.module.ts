@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Module, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Module, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
-import { createSupportTicketSchema } from '@nightbite/validation';
+import { validateUploadMagicBytes } from '@nightbite/business-rules';
+import { ALLOWED_SUPPORT_MIME_TYPES, createSupportTicketSchema } from '@nightbite/validation';
 import { DatabaseService } from '../../common/db/database.module.js';
 import { AuthGuard } from '../../common/guards/auth.guard.js';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
@@ -47,6 +48,18 @@ export class SupportController {
         slaPolicy: { acknowledgementHours: 48, resolutionDays: 30 },
       };
     });
+  }
+
+  @Post('tickets/:ticketId/attachment-validate')
+  validateAttachment(@Param('ticketId') ticketId: string, @Body() body: { mimeType: string; base64Sample: string }) {
+    if (!ALLOWED_SUPPORT_MIME_TYPES.has(body.mimeType)) {
+      throw new BadRequestException({ code: 'INVALID_ATTACHMENT_TYPE', message: 'Only JPEG, PNG, WEBP, or PDF files are allowed.' });
+    }
+    const bytes = Buffer.from(body.base64Sample, 'base64');
+    if (!validateUploadMagicBytes(bytes, body.mimeType)) {
+      throw new BadRequestException({ code: 'MAGIC_BYTE_MISMATCH', message: 'File content does not match declared MIME type.' });
+    }
+    return { valid: true, ticketId, storageBucket: process.env.STORAGE_BUCKET_PRIVATE ?? 'nightbite-private-docs' };
   }
 }
 

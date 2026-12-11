@@ -12,13 +12,15 @@ export default function SuperAdminPage() {
   const [campusSuspended, setCampusSuspended] = useState(false);
   const [commissionBps, setCommissionBps] = useState(DEFAULT_PILOT_ASSUMPTIONS.defaultCommissionBps);
   const [deliveryFeePaise, setDeliveryFeePaise] = useState(DEFAULT_PILOT_ASSUMPTIONS.defaultDeliveryFeePaise);
+  const [trigramFlag, setTrigramFlag] = useState(true);
+  const [sandboxFlag, setSandboxFlag] = useState(true);
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-8 space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--nb-border)] pb-4">
         <div>
           <span className="text-xs font-bold text-[var(--nb-warning)]">SUPER ADMIN CONTROL CENTER · MFA REQUIRED · DEMO DATA LABELED</span>
-          <h1 className="text-2xl font-extrabold">NIGHTBITE Governance &amp; Configuration</h1>
+          <h1 className="text-2xl font-extrabold">NIGHTBITE Governance, Analytics &amp; Configuration</h1>
         </div>
         <NbThemeSwitcher
           theme={theme}
@@ -28,6 +30,14 @@ export default function SuperAdminPage() {
           }}
         />
       </header>
+
+      {/* Business Analytics Overview (Synthetic Demo Labeled) */}
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+        <div className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-4"><p className="text-[var(--nb-text-muted)]">Orders / Day (Demo)</p><p className="mt-1 text-xl font-extrabold">0 Live · 12 Sandbox</p></div>
+        <div className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-4"><p className="text-[var(--nb-text-muted)]">Target AOV (Config)</p><p className="mt-1 text-xl font-extrabold">{formatInrPaise(DEFAULT_PILOT_ASSUMPTIONS.targetAovPaise)}</p></div>
+        <div className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-4"><p className="text-[var(--nb-text-muted)]">On-Time Handover SLA</p><p className="mt-1 text-xl font-extrabold">15–28 mins</p></div>
+        <div className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-4"><p className="text-[var(--nb-text-muted)]">Grievance 48h Ack Rate</p><p className="mt-1 text-xl font-extrabold">100% (Target)</p></div>
+      </section>
 
       {/* Emergency Controls */}
       <section className="grid gap-4 sm:grid-cols-2">
@@ -65,33 +75,24 @@ export default function SuperAdminPage() {
             <input id="cfg-fee" type="number" min={0} step={100} value={deliveryFeePaise} onChange={(e) => setDeliveryFeePaise(Number(e.target.value))} className="w-full rounded-xl border border-[var(--nb-border)] bg-[var(--nb-bg)] px-3 py-2" />
             <p className="mt-1 text-xs text-[var(--nb-text-muted)]">{formatInrPaise(deliveryFeePaise)} (Proposed ₹15–₹20)</p>
           </div>
-          <div className="rounded-xl bg-[var(--nb-bg)] p-3 text-xs">
-            <p className="font-bold">Pilot Limits</p>
-            <p className="mt-1 text-[var(--nb-text-muted)]">Max Partners/Order: {DEFAULT_PILOT_ASSUMPTIONS.maxPartnersPerOrder}</p>
-            <p className="text-[var(--nb-text-muted)]">Max Pickup Points: {DEFAULT_PILOT_ASSUMPTIONS.maxPickupPoints}</p>
+          <div className="rounded-xl bg-[var(--nb-bg)] p-3 text-xs space-y-2">
+            <p className="font-bold">Feature Flags</p>
+            <label className="flex items-center justify-between cursor-pointer">
+              <span>search.trigram_enabled</span>
+              <input type="checkbox" checked={trigramFlag} onChange={(e) => setTrigramFlag(e.target.checked)} />
+            </label>
+            <label className="flex items-center justify-between cursor-pointer">
+              <span>checkout.sandbox_mode</span>
+              <input type="checkbox" checked={sandboxFlag} onChange={(e) => setSandboxFlag(e.target.checked)} />
+            </label>
           </div>
           <div className="rounded-xl bg-[var(--nb-bg)] p-3 text-xs">
             <p className="font-bold">Pilot Schedule</p>
             <p className="mt-1 text-[var(--nb-text-muted)]">{DEFAULT_PILOT_ASSUMPTIONS.operatingHours}</p>
+            <p className="text-[var(--nb-text-muted)]">Max Partners/Order: {DEFAULT_PILOT_ASSUMPTIONS.maxPartnersPerOrder}</p>
             <p className="text-[var(--nb-text-muted)]">University Permission: PROPOSED_PENDING</p>
           </div>
         </div>
-      </section>
-
-      {/* Modules Registry */}
-      <section className="grid gap-3 sm:grid-cols-3 text-xs">
-        {[
-          'Campus & Hostel Serviceability',
-          'Roles, Permissions & Staff MFA',
-          'Partner & FSSAI Document Verification',
-          'Catalogue & Legal Metrology Gates',
-          'Refund Approvals & Settlements',
-          'DPDP Privacy Requests & Audit Logs',
-        ].map((mod) => (
-          <div key={mod} className="rounded-xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-4 font-semibold">
-            {mod}
-          </div>
-        ))}
       </section>
     </main>
   );

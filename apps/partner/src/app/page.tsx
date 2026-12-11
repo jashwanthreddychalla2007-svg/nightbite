@@ -18,6 +18,10 @@ export default function PartnerPortalPage() {
   const [theme, setTheme] = useState<ThemeMode>('midnight');
   const [acceptingOrders, setAcceptingOrders] = useState(true);
   const [capacityMax, setCapacityMax] = useState(15);
+  const [menuAvailability, setMenuAvailability] = useState({
+    wrap: true,
+    maggi: true,
+  });
   const [orders, setOrders] = useState<PartnerOrder[]>([
     { id: 'fg-1', orderNumber: 'NB-DEMO-101', itemsSummary: '2× Paneer Tikka Grilled Wrap', grossPaise: 23800, status: 'PENDING' },
     { id: 'fg-2', orderNumber: 'NB-DEMO-102', itemsSummary: '1× Double Cheese Masala Maggi', grossPaise: 9900, status: 'PACKING_OR_PREPARING' },
@@ -64,6 +68,18 @@ export default function PartnerPortalPage() {
           <p className="text-xs text-[var(--nb-text-muted)]">Weekly Settlement Cycle</p>
           <p className="mt-1 text-lg font-extrabold">Weekly (12% Configurable)</p>
           <p className="text-xs text-[var(--nb-text-muted)]">Tenant-isolated to Partner #2222</p>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-4 space-y-2 text-xs">
+        <h2 className="text-sm font-extrabold">Menu Item Availability</h2>
+        <div className="flex flex-wrap gap-3">
+          <NbButton size="sm" variant={menuAvailability.wrap ? 'primary' : 'secondary'} onClick={() => setMenuAvailability((m) => ({ ...m, wrap: !m.wrap }))}>
+            Paneer Tikka Wrap: {menuAvailability.wrap ? 'IN STOCK' : 'PAUSED'}
+          </NbButton>
+          <NbButton size="sm" variant={menuAvailability.maggi ? 'primary' : 'secondary'} onClick={() => setMenuAvailability((m) => ({ ...m, maggi: !m.maggi }))}>
+            Cheese Masala Maggi: {menuAvailability.maggi ? 'IN STOCK' : 'PAUSED'}
+          </NbButton>
         </div>
       </section>
 

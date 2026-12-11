@@ -1,6 +1,6 @@
 'use client';
 
-import React, { use } from 'react';
+import React, { use, useState } from 'react';
 import { notFound } from 'next/navigation';
 import { Heart, ShieldAlert } from 'lucide-react';
 import { NbButton } from '@nightbite/web-ui';
@@ -15,11 +15,15 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
   if (!product) notFound();
 
   const { addToCart, favorites, toggleFavorite, setCartOpen } = useStore();
+  const [spiceLevel, setSpiceLevel] = useState<'Mild' | 'Medium' | 'Spicy'>('Medium');
+  const [cutlery, setCutlery] = useState<'No Cutlery (Eco)' | 'Include Spoon/Napkin'>('No Cutlery (Eco)');
+
   const isFav = favorites.includes(product.id);
   const discount = computeCompliantDiscountBadge(
     product.disclosure.sellingPricePaise,
     product.disclosure.prior30dLowestPaise,
   );
+  const isFresh = product.fulfillmentSource === 'CANTEEN_FRESH';
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 space-y-8">
@@ -30,7 +34,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <span className="rounded-lg bg-[var(--nb-accent)] px-2.5 py-1 text-xs font-bold text-[var(--nb-on-accent)]">
-              {product.fulfillmentSource === 'CANTEEN_FRESH' ? `Freshly Prepared · ~${product.prepTimeMinutes} min` : 'Ready from Stock'}
+              {isFresh ? `Freshly Prepared · ~${product.prepTimeMinutes} min` : 'Ready from Stock'}
             </span>
             <button
               type="button"
@@ -55,11 +59,51 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
             {product.disclosure.packQuantity} · Unit Price: {product.disclosure.unitPriceDisplay}
             {discount.hasGenuineReduction && ` · Lowest 30-day prior price: ${formatInrPaise(discount.referencePriorPricePaise)}`}
           </p>
+
+          {isFresh && (
+            <div className="space-y-3 rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-4 text-xs">
+              <div>
+                <p className="font-bold mb-1.5">Spice Level</p>
+                <div className="flex gap-2">
+                  {(['Mild', 'Medium', 'Spicy'] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setSpiceLevel(lvl)}
+                      className={`rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
+                        spiceLevel === lvl ? 'bg-[var(--nb-primary)] text-[var(--nb-on-primary)]' : 'bg-[var(--nb-bg)] text-[var(--nb-text-secondary)]'
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <p className="font-bold mb-1.5">Cutlery Preference</p>
+                <div className="flex gap-2">
+                  {(['No Cutlery (Eco)', 'Include Spoon/Napkin'] as const).map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setCutlery(opt)}
+                      className={`rounded-lg px-3 py-1.5 font-semibold cursor-pointer ${
+                        cutlery === opt ? 'bg-[var(--nb-primary)] text-[var(--nb-on-primary)]' : 'bg-[var(--nb-bg)] text-[var(--nb-text-secondary)]'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="flex gap-3 pt-2">
             <NbButton
               size="lg"
               onClick={() => {
-                const res = addToCart(product);
+                const res = addToCart(product, isFresh ? { spiceLevel, cutlery } : {});
                 if (res.ok) setCartOpen(true);
               }}
             >
@@ -69,7 +113,6 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
         </div>
       </div>
 
-      {/* Mandatory Legal Metrology & Food Safety Disclosures */}
       <section className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-6 space-y-3 text-sm">
         <h2 className="font-display text-lg font-bold">Product, Legal Metrology &amp; Food Safety Information</h2>
         <dl className="grid gap-3 sm:grid-cols-2 text-xs">

@@ -3,15 +3,25 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, CheckCircle2, Lock } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Lock, Tag } from 'lucide-react';
 import { NbButton } from '@nightbite/web-ui';
 import { formatInrPaise } from '@nightbite/localization';
 import { useStore } from '@/components/StoreContext';
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { cartItems, pricing, selectedHostel, placeTestOrder } = useStore();
+  const {
+    cartItems,
+    pricing,
+    selectedHostel,
+    appliedCoupon,
+    applyCouponCode,
+    removeCouponCode,
+    placeTestOrder,
+  } = useStore();
   const [note, setNote] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [couponFeedback, setCouponFeedback] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   if (cartItems.length === 0 || !pricing) {
@@ -23,6 +33,11 @@ export default function CheckoutPage() {
       </div>
     );
   }
+
+  const handleApplyCoupon = () => {
+    const res = applyCouponCode(couponInput);
+    setCouponFeedback(res.message);
+  };
 
   const handleConfirmTestOrder = (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,9 +76,16 @@ export default function CheckoutPage() {
           <section className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-5 space-y-3">
             <h2 className="font-display text-base font-bold">2. Order Items ({cartItems.length})</h2>
             <ul className="divide-y divide-[var(--nb-border)] text-sm">
-              {cartItems.map((i) => (
-                <li key={i.variantId} className="flex justify-between py-2">
-                  <span>{i.quantity} × {i.title}</span>
+              {cartItems.map((i, idx) => (
+                <li key={`${i.variantId}-${idx}`} className="flex justify-between py-2">
+                  <div>
+                    <p>{i.quantity} × {i.title}</p>
+                    {i.customizations && Object.keys(i.customizations).length > 0 && (
+                      <p className="text-[11px] text-[var(--nb-text-muted)]">
+                        {Object.entries(i.customizations).map(([k, v]) => `${k}: ${v}`).join(' · ')}
+                      </p>
+                    )}
+                  </div>
                   <span className="font-bold">{formatInrPaise(i.unitPricePaise * i.quantity)}</span>
                 </li>
               ))}
@@ -83,9 +105,25 @@ export default function CheckoutPage() {
             </div>
           </section>
 
-          <section className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-5 text-xs text-[var(--nb-text-secondary)] space-y-1">
-            <p className="font-bold text-[var(--nb-text)]">Cancellation &amp; No-Dark-Pattern Guarantee</p>
-            <p>Zero preselected tips, zero hidden handling fees, and zero forced account creation. Fresh canteen items cannot be cancelled once kitchen preparation begins.</p>
+          <section className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-5 space-y-2">
+            <h2 className="font-display text-sm font-bold flex items-center gap-1.5">
+              <Tag className="h-4 w-4 text-[var(--nb-primary)]" /> Apply Coupon (Single Coupon Policy)
+            </h2>
+            <div className="flex gap-2">
+              <input
+                value={couponInput}
+                onChange={(e) => setCouponInput(e.target.value)}
+                placeholder="Try WELCOME20 or STUDY50"
+                aria-label="Coupon code"
+                className="flex-1 rounded-xl border border-[var(--nb-border)] bg-[var(--nb-bg)] px-3 py-2 text-sm uppercase"
+              />
+              {appliedCoupon ? (
+                <NbButton type="button" variant="secondary" onClick={removeCouponCode}>Remove ({appliedCoupon})</NbButton>
+              ) : (
+                <NbButton type="button" variant="secondary" onClick={handleApplyCoupon}>Apply</NbButton>
+              )}
+            </div>
+            {couponFeedback && <p className="text-xs text-[var(--nb-text-secondary)]">{couponFeedback}</p>}
           </section>
         </div>
 
@@ -93,7 +131,7 @@ export default function CheckoutPage() {
           <h2 className="font-display text-lg font-extrabold">Payable Breakdown</h2>
           <div className="space-y-2 text-sm">
             <div className="flex justify-between"><span>Product Subtotal</span><span>{formatInrPaise(pricing.subtotalPaise)}</span></div>
-            <div className="flex justify-between"><span>Discounts</span><span>{formatInrPaise(pricing.discountPaise)}</span></div>
+            <div className="flex justify-between text-[var(--nb-success)]"><span>Discounts</span><span>−{formatInrPaise(pricing.discountPaise)}</span></div>
             <div className="flex justify-between"><span>Taxes (GST / Sec 9(5))</span><span>{formatInrPaise(pricing.taxPaise)}</span></div>
             <div className="flex justify-between"><span>Delivery Fee</span><span>{formatInrPaise(pricing.deliveryFeePaise)}</span></div>
             <div className="flex justify-between border-t border-[var(--nb-border)] pt-3 text-lg font-extrabold">

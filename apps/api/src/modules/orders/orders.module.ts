@@ -1,9 +1,14 @@
-import { BadRequestException, Controller, Get, Module, NotFoundException, Param, Post, Body, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Module, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { randomUUID } from 'node:crypto';
-import { checkoutCreateOrderSchema } from '@nightbite/validation';
-import { calculateAuthoritativeOrderTotals, calculatePartnerCommissionSplit } from '@nightbite/business-rules';
-import type { CartItemInput } from '@nightbite/domain-types';
+import { cancelOrderSchema, checkoutCreateOrderSchema } from '@nightbite/validation';
+import {
+  calculateAuthoritativeOrderTotals,
+  calculatePartnerCommissionSplit,
+  canCancelOrder,
+  evaluateCouponDiscount,
+} from '@nightbite/business-rules';
+import type { CartItemInput, CustomerOrderStatus } from '@nightbite/domain-types';
 import { DatabaseService } from '../../common/db/database.module.js';
 import { AuthGuard } from '../../common/guards/auth.guard.js';
 import { RateLimitGuard } from '../../common/guards/rate-limit.guard.js';
@@ -35,7 +40,6 @@ export class OrdersController {
 
   @Get(':orderId')
   async getOrder(@Req() req: Request, @Param('orderId') orderId: string) {
-    // BOLA protection: enforces customer_id = req.principal.userId
     const orderRes = await this.db.query(
       `SELECT o.*, dl.label AS "deliveryLocationLabel", dl.handover_instructions AS "handoverInstructions"
        FROM orders o
@@ -46,10 +50,7 @@ export class OrdersController {
     if (orderRes.rowCount === 0) {
       throw new NotFoundException({ code: 'ORDER_NOT_FOUND', message: 'Order not found.' });
     }
-    const itemsRes = await this.db.query(
-      `SELECT * FROM order_items WHERE order_id = $1`,
-      [orderId],
-    );
+    const itemsRes = await this.db.query(`SELECT * FROM order_items WHERE order_id = $1`, [orderId]);
     const historyRes = await this.db.query(
       `SELECT from_status AS "fromStatus", to_status AS "toStatus", reason, created_at AS "createdAt"
        FROM order_status_history WHERE order_id = $1 ORDER BY created_at ASC`,
@@ -62,6 +63,87 @@ export class OrdersController {
     };
   }
 
+  @Get(':orderId/invoice')
+  async getOrderInvoice(@Req() req: Request, @Param('orderId') orderId: string) {
+    const orderRes = await this.db.query(
+      `SELECT id, order_number AS "orderNumber", subtotal_paise AS "subtotalPaise", discount_paise AS "discountPaise",
+              tax_paise AS "taxPaise", delivery_fee_paise AS "deliveryFeePaise", total_payable_paise AS "totalPayablePaise"
+       FROM orders WHERE id = $1 AND customer_id = $2`,
+      [orderId, req.principal!.userId],
+    );
+    if (orderRes.rowCount === 0) {
+      throw new NotFoundException({ code: 'ORDER_NOT_FOUND', message: 'Order not found.' });
+    }
+    const invRes = await this.db.query(
+      `SELECT invoice_number AS "invoiceNumber", invoice_type AS "invoiceType", subtotal_paise AS "subtotalPaise",
+              tax_paise AS "taxPaise", total_paise AS "totalPaise", issued_at AS "issuedAt"
+       FROM invoices WHERE order_id = $1 ORDER BY invoice_type ASC`,
+      [orderId],
+    );
+    return { order: orderRes.rows[0], invoices: invRes.rows };
+  }
+
+  @Post(':orderId/cancel')
+  async cancelOrder(
+    @Req() req: Request,
+    @Param('orderId') orderId: string,
+    @Body(new ZodValidationPipe(cancelOrderSchema)) body: ReturnType<typeof cancelOrderSchema.parse>,
+  ) {
+    return this.db.withTransaction(async (client) => {
+      const orderRes = await client.query<{ order_status: CustomerOrderStatus; payment_status: string }>(
+        `SELECT order_status, payment_status FROM orders WHERE id = $1 AND customer_id = $2 FOR UPDATE`,
+        [orderId, req.principal!.userId],
+      );
+      if (orderRes.rowCount === 0) {
+        throw new NotFoundException({ code: 'ORDER_NOT_FOUND', message: 'Order not found.' });
+      }
+      const order = orderRes.rows[0]!;
+      const prepRes = await client.query<{ cnt: string }>(
+        `SELECT COUNT(*) AS cnt FROM fulfillment_groups
+         WHERE order_id = $1 AND source_type = 'CANTEEN_FRESH' AND fulfillment_status NOT IN ('PENDING', 'CANCELLED')`,
+        [orderId],
+      );
+      const hasFreshPrep = Number(prepRes.rows[0]?.cnt ?? 0) > 0;
+      if (!canCancelOrder(order.order_status, hasFreshPrep)) {
+        throw new BadRequestException({
+          code: 'CANCELLATION_NOT_ALLOWED',
+          message: 'Order cannot be cancelled once fresh meal preparation or dispatch has begun.',
+        });
+      }
+
+      // Release reserved/committed stock back to active batches
+      const reservations = await client.query<{ id: string; warehouse_id: string; batch_id: string; variant_id: string; quantity: number }>(
+        `SELECT id, warehouse_id, batch_id, variant_id, quantity FROM inventory_reservations
+         WHERE order_id = $1 AND status IN ('RESERVED', 'COMMITTED') FOR UPDATE`,
+        [orderId],
+      );
+      for (const r of reservations.rows) {
+        await client.query(
+          `UPDATE inventory_batches SET quantity_available = quantity_available + $2, quantity_reserved = GREATEST(0, quantity_reserved - $2) WHERE id = $1`,
+          [r.batch_id, r.quantity],
+        );
+        await client.query(
+          `UPDATE inventory_balances SET quantity_reserved = GREATEST(0, quantity_reserved - $3) WHERE warehouse_id = $1 AND variant_id = $2`,
+          [r.warehouse_id, r.variant_id, r.quantity],
+        );
+        await client.query(`UPDATE inventory_reservations SET status = 'RELEASED', updated_at = NOW() WHERE id = $1`, [r.id]);
+      }
+
+      await client.query(
+        `UPDATE orders SET order_status = 'CANCELLED', cancelled_at = NOW(), cancellation_reason = $2 WHERE id = $1`,
+        [orderId, body.reason],
+      );
+      await client.query(`UPDATE fulfillment_groups SET fulfillment_status = 'CANCELLED' WHERE order_id = $1`, [orderId]);
+      await client.query(
+        `INSERT INTO order_status_history (order_id, from_status, to_status, changed_by, reason)
+         VALUES ($1, $2, 'CANCELLED', $3, $4)`,
+        [orderId, order.order_status, req.principal!.userId, body.reason],
+      );
+
+      return { cancelled: true, refundRequired: order.payment_status === 'CAPTURED' };
+    });
+  }
+
   @Post('checkout')
   @UseGuards(RateLimitGuard)
   async checkout(
@@ -70,7 +152,6 @@ export class OrdersController {
   ) {
     const userId = req.principal!.userId;
     return this.db.withTransaction(async (client) => {
-      // 1. Idempotency check
       const existingIdem = await client.query<{ response_body: unknown }>(
         `SELECT response_body FROM idempotency_keys WHERE key = $1 AND scope = $2`,
         [body.idempotencyKey, `checkout:${userId}`],
@@ -79,7 +160,6 @@ export class OrdersController {
         return existingIdem.rows[0].response_body;
       }
 
-      // 2. Serviceability & delivery fee validation (server-authoritative)
       const locRes = await client.query<{
         delivery_fee_paise: string;
         min_order_paise: string;
@@ -102,15 +182,15 @@ export class OrdersController {
       }
       const loc = locRes.rows[0]!;
 
-      // 3. Load active cart & authoritative catalog pricing
-      const cartRes = await client.query<{ id: string }>(
-        `SELECT id FROM carts WHERE user_id = $1 AND status = 'ACTIVE' LIMIT 1 FOR UPDATE`,
+      const cartRes = await client.query<{ id: string; coupon_code: string | null }>(
+        `SELECT id, coupon_code FROM carts WHERE user_id = $1 AND status = 'ACTIVE' LIMIT 1 FOR UPDATE`,
         [userId],
       );
       if (cartRes.rowCount === 0) {
         throw new BadRequestException({ code: 'EMPTY_CART', message: 'Your cart is empty.' });
       }
       const cartId = cartRes.rows[0]!.id;
+      const couponCodeToUse = body.couponCode ?? cartRes.rows[0]!.coupon_code ?? null;
 
       const itemsRes = await client.query<{
         variant_id: string;
@@ -149,10 +229,54 @@ export class OrdersController {
         taxClassification: r.tax_classification,
       }));
 
+      let discountPaise = 0;
+      let appliedCouponId: string | null = null;
+      if (couponCodeToUse) {
+        const couponRes = await client.query<{
+          id: string;
+          code: string;
+          discount_type: 'FLAT_PAISE' | 'PERCENT_BPS';
+          discount_value: number;
+          max_discount_paise: string | null;
+          min_order_paise: string;
+          first_order_only: boolean;
+          is_active: boolean;
+        }>(
+          `SELECT id, code, discount_type, discount_value, max_discount_paise, min_order_paise, first_order_only, is_active
+           FROM coupons WHERE code = $1 AND NOW() BETWEEN starts_at AND ends_at LIMIT 1 FOR UPDATE`,
+          [couponCodeToUse],
+        );
+        if (couponRes.rowCount! > 0) {
+          const c = couponRes.rows[0]!;
+          const rawSubtotal = items.reduce((s, i) => s + i.unitPricePaise * i.quantity, 0);
+          const priorRes = await client.query<{ cnt: string }>(
+            `SELECT COUNT(*) AS cnt FROM orders WHERE customer_id = $1 AND payment_status = 'CAPTURED'`,
+            [userId],
+          );
+          const evalRes = evaluateCouponDiscount({
+            coupon: {
+              code: c.code,
+              discountType: c.discount_type,
+              discountValue: c.discount_value,
+              maxDiscountPaise: c.max_discount_paise ? Number(c.max_discount_paise) : null,
+              minOrderPaise: Number(c.min_order_paise),
+              firstOrderOnly: c.first_order_only,
+              isActive: c.is_active,
+            },
+            subtotalPaise: rawSubtotal,
+            userPriorOrderCount: Number(priorRes.rows[0]?.cnt ?? 0),
+          });
+          if (evalRes.valid) {
+            discountPaise = evalRes.discountPaise;
+            appliedCouponId = c.id;
+          }
+        }
+      }
+
       const pricing = calculateAuthoritativeOrderTotals({
         items,
         deliveryFeePaise: Number(loc.delivery_fee_paise),
-        discountPaise: 0,
+        discountPaise,
       });
 
       if (pricing.subtotalPaise < Number(loc.min_order_paise)) {
@@ -162,7 +286,6 @@ export class OrdersController {
       const orderId = randomUUID();
       const orderNumber = `NB-${Date.now().toString().slice(-8)}-${Math.floor(100 + Math.random() * 900)}`;
 
-      // 4. Create pending order
       await client.query(
         `INSERT INTO orders (
            id, order_number, customer_id, campus_id, hostel_id, delivery_location_id,
@@ -178,12 +301,18 @@ export class OrdersController {
         [
           orderId, orderNumber, userId, body.campusId, body.hostelId, body.deliveryLocationId,
           pricing.subtotalPaise, pricing.discountPaise, pricing.taxPaise,
-          pricing.deliveryFeePaise, pricing.totalPayablePaise, body.couponCode ?? null, body.customerNote ?? null,
+          pricing.deliveryFeePaise, pricing.totalPayablePaise, couponCodeToUse, body.customerNote ?? null,
           loc.estimated_delivery_min_minutes, loc.estimated_delivery_max_minutes,
         ],
       );
 
-      // 5. Atomic FEFO Inventory Reservation for NIGHTBITE_STOCK items + Fulfillment Groups
+      if (appliedCouponId && discountPaise > 0) {
+        await client.query(
+          `INSERT INTO coupon_redemptions (coupon_id, user_id, order_id, discount_applied_paise) VALUES ($1, $2, $3, $4)`,
+          [appliedCouponId, userId, orderId, discountPaise],
+        );
+      }
+
       const whRes = await client.query<{ id: string }>(
         `SELECT id FROM warehouses WHERE campus_id = $1 AND is_active = TRUE LIMIT 1`,
         [body.campusId],
@@ -249,7 +378,6 @@ export class OrdersController {
         }
       }
 
-      // 6. Create server-side Payment Intent (15-min expiration)
       const providerOrderId = `${body.paymentProvider}_${orderNumber}`;
       const paymentRes = await client.query<{ id: string }>(
         `INSERT INTO payments (order_id, provider, provider_order_id, amount_paise, status, idempotency_key, expires_at)

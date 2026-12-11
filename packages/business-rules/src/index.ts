@@ -1,5 +1,6 @@
 import type {
   CartItemInput,
+  CustomerOrderStatus,
   OrderPricingBreakdown,
   Paise,
   PilotAssumptionsConfig,
@@ -77,10 +78,47 @@ export function validateUnifiedCartSources(
   return { valid: true, partnerIds, pickupPointCount };
 }
 
+export interface CouponRuleInput {
+  code: string;
+  discountType: 'FLAT_PAISE' | 'PERCENT_BPS';
+  discountValue: number;
+  maxDiscountPaise: Paise | null;
+  minOrderPaise: Paise;
+  firstOrderOnly: boolean;
+  isActive: boolean;
+}
+
+/**
+ * Evaluates single-coupon discount server-side (prevents coupon stacking & negative totals).
+ */
+export function evaluateCouponDiscount(params: {
+  coupon: CouponRuleInput;
+  subtotalPaise: Paise;
+  userPriorOrderCount: number;
+}): { valid: boolean; discountPaise: Paise; reason?: string } {
+  const { coupon, subtotalPaise, userPriorOrderCount } = params;
+  if (!coupon.isActive) {
+    return { valid: false, discountPaise: 0, reason: 'Coupon is inactive or expired.' };
+  }
+  if (coupon.firstOrderOnly && userPriorOrderCount > 0) {
+    return { valid: false, discountPaise: 0, reason: 'Coupon is valid on first order only.' };
+  }
+  if (subtotalPaise < coupon.minOrderPaise) {
+    return { valid: false, discountPaise: 0, reason: 'Minimum order amount not reached for coupon.' };
+  }
+  let discountPaise =
+    coupon.discountType === 'FLAT_PAISE'
+      ? coupon.discountValue
+      : Math.round((subtotalPaise * coupon.discountValue) / 10000);
+  if (coupon.maxDiscountPaise !== null) {
+    discountPaise = Math.min(discountPaise, coupon.maxDiscountPaise);
+  }
+  discountPaise = Math.min(Math.max(0, discountPaise), subtotalPaise);
+  return { valid: true, discountPaise };
+}
+
 /**
  * Computes authoritative server-side totals in integer paise.
- * Retail packaged items include GST inside MRP/selling price; GST breakdown is extracted transparently.
- * Canteen Sec 9(5) items compute 5% GST transparently per tax classification.
  */
 export function calculateAuthoritativeOrderTotals(params: {
   items: readonly CartItemInput[];
@@ -101,10 +139,8 @@ export function calculateAuthoritativeOrderTotals(params: {
     subtotalPaise += lineTotal;
 
     if (item.taxClassification === 'ECO_SEC_9_5_RESTAURANT') {
-      // 5% restaurant service GST (500 bps)
       taxPaise += Math.round((lineTotal * item.gstRateBps) / 10000);
     } else if (item.taxClassification === 'PACKAGED_GOODS_GST') {
-      // MRP-inclusive packaged goods tax extraction: total * rate / (10000 + rate)
       taxPaise += Math.round((lineTotal * item.gstRateBps) / (10000 + item.gstRateBps));
     }
   }
@@ -129,9 +165,6 @@ export function calculateAuthoritativeOrderTotals(params: {
   };
 }
 
-/**
- * Calculates partner commission & net payable without misclassifying partner GMV as NIGHTBITE revenue.
- */
 export function calculatePartnerCommissionSplit(grossPartnerPaise: Paise, commissionBps: number): {
   grossPartnerPaise: Paise;
   commissionPaise: Paise;
@@ -148,10 +181,92 @@ export function calculatePartnerCommissionSplit(grossPartnerPaise: Paise, commis
   return { grossPartnerPaise, commissionPaise, partnerNetPayablePaise };
 }
 
+export interface LedgerEntryDraft {
+  accountCode: string;
+  side: 'DEBIT' | 'CREDIT';
+  amountPaise: Paise;
+  partnerId?: string | null;
+}
+
 /**
- * Consumer Protection (E-Commerce) Amendment Rules, 2026 (effective Jan 1, 2027):
- * A discount claim is valid only when sellingPrice < prior30dLowestPaise.
+ * Generates strictly balanced double-entry ledger lines when an order payment is captured.
+ * Guarantees SUM(DEBIT) === SUM(CREDIT) and never classifies partner pass-through as NIGHTBITE revenue.
  */
+export function buildOrderCaptureLedgerEntries(params: {
+  totalCapturedPaise: Paise;
+  ownedStockGrossPaise: Paise;
+  ownedStockGstPaise: Paise;
+  partnerGrossPaise: Paise;
+  partnerCommissionPaise: Paise;
+  partnerNetPayablePaise: Paise;
+  sec95GstPaise: Paise;
+  deliveryFeePaise: Paise;
+  discountPaise: Paise;
+  partnerId: string | null;
+}): LedgerEntryDraft[] {
+  const entries: LedgerEntryDraft[] = [];
+
+  if (params.totalCapturedPaise > 0) {
+    entries.push({ accountCode: '1010_GATEWAY_CLEARING', side: 'DEBIT', amountPaise: params.totalCapturedPaise });
+  }
+  if (params.discountPaise > 0) {
+    entries.push({ accountCode: '5040_DISCOUNT_EXP', side: 'DEBIT', amountPaise: params.discountPaise });
+  }
+
+  const ownedNetRevenue = Math.max(0, params.ownedStockGrossPaise - params.ownedStockGstPaise);
+  if (ownedNetRevenue > 0) {
+    entries.push({ accountCode: '4010_OWNED_STOCK_REV', side: 'CREDIT', amountPaise: ownedNetRevenue });
+  }
+  if (params.ownedStockGstPaise > 0) {
+    entries.push({ accountCode: '2020_GST_RETAIL_PAYABLE', side: 'CREDIT', amountPaise: params.ownedStockGstPaise });
+  }
+  if (params.partnerNetPayablePaise > 0) {
+    entries.push({
+      accountCode: '2010_PARTNER_PAYABLE',
+      side: 'CREDIT',
+      amountPaise: params.partnerNetPayablePaise,
+      partnerId: params.partnerId,
+    });
+  }
+  if (params.partnerCommissionPaise > 0) {
+    entries.push({ accountCode: '4020_COMMISSION_REV', side: 'CREDIT', amountPaise: params.partnerCommissionPaise });
+  }
+  if (params.sec95GstPaise > 0) {
+    entries.push({ accountCode: '2030_GST_SEC9_5_PAYABLE', side: 'CREDIT', amountPaise: params.sec95GstPaise });
+  }
+  if (params.deliveryFeePaise > 0) {
+    entries.push({ accountCode: '4030_DELIVERY_FEE_REV', side: 'CREDIT', amountPaise: params.deliveryFeePaise });
+  }
+
+  const totalDebit = entries.filter((e) => e.side === 'DEBIT').reduce((s, e) => s + e.amountPaise, 0);
+  const totalCredit = entries.filter((e) => e.side === 'CREDIT').reduce((s, e) => s + e.amountPaise, 0);
+  if (totalDebit !== totalCredit) {
+    throw new Error(`UNBALANCED_LEDGER_TX: debit=${totalDebit} credit=${totalCredit}`);
+  }
+  return entries;
+}
+
+const ORDER_TRANSITIONS: Record<CustomerOrderStatus, CustomerOrderStatus[]> = {
+  PAYMENT_PENDING: ['CONFIRMED', 'CANCELLED', 'FAILED_REFUNDED'],
+  CONFIRMED: ['IN_PREPARATION', 'CANCELLED', 'FAILED_REFUNDED'],
+  IN_PREPARATION: ['READY_FOR_PICKUP', 'FAILED_REFUNDED'],
+  READY_FOR_PICKUP: ['OUT_FOR_DELIVERY', 'FAILED_REFUNDED'],
+  OUT_FOR_DELIVERY: ['DELIVERED', 'FAILED_REFUNDED'],
+  DELIVERED: [],
+  CANCELLED: [],
+  FAILED_REFUNDED: [],
+};
+
+export function canTransitionOrderStatus(from: CustomerOrderStatus, to: CustomerOrderStatus): boolean {
+  return ORDER_TRANSITIONS[from].includes(to);
+}
+
+export function canCancelOrder(status: CustomerOrderStatus, hasFreshCanteenPrepStarted: boolean): boolean {
+  if (status === 'PAYMENT_PENDING') return true;
+  if (status === 'CONFIRMED' && !hasFreshCanteenPrepStarted) return true;
+  return false;
+}
+
 export function computeCompliantDiscountBadge(sellingPricePaise: Paise, prior30dLowestPaise: Paise): {
   hasGenuineReduction: boolean;
   referencePriorPricePaise: Paise;
@@ -166,9 +281,6 @@ export function computeCompliantDiscountBadge(sellingPricePaise: Paise, prior30d
   return { hasGenuineReduction: true, referencePriorPricePaise: prior30dLowestPaise, savingsPaise, percentOff };
 }
 
-/**
- * Checks whether a given UTC Date falls inside an Asia/Kolkata operating window like "18:30" - "22:30".
- */
 export function isWithinIstOperatingWindow(now: Date, opensAtHHMM: string, closesAtHHMM: string): boolean {
   const istFormatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
@@ -176,6 +288,36 @@ export function isWithinIstOperatingWindow(now: Date, opensAtHHMM: string, close
     minute: '2-digit',
     hour12: false,
   });
-  const currentHHMM = istFormatter.format(now); // e.g. "19:45"
+  const currentHHMM = istFormatter.format(now);
   return currentHHMM >= opensAtHHMM && currentHHMM <= closesAtHHMM;
+}
+
+/**
+ * Validates file signature magic bytes for safe support/partner document uploads (JPEG, PNG, WEBP, PDF <= 5MB).
+ */
+export function validateUploadMagicBytes(bytes: Uint8Array, declaredMime: string, maxBytes = 5 * 1024 * 1024): boolean {
+  if (bytes.length === 0 || bytes.length > maxBytes) return false;
+  if (declaredMime === 'image/png') {
+    return bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  }
+  if (declaredMime === 'image/jpeg') {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (declaredMime === 'image/webp') {
+    return (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    );
+  }
+  if (declaredMime === 'application/pdf') {
+    return bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+  }
+  return false;
 }

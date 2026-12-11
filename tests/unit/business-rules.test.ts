@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildOrderCaptureLedgerEntries,
   calculateAuthoritativeOrderTotals,
   calculatePartnerCommissionSplit,
+  canCancelOrder,
+  canTransitionOrderStatus,
   computeCompliantDiscountBadge,
+  evaluateCouponDiscount,
   isWithinIstOperatingWindow,
   validateUnifiedCartSources,
+  validateUploadMagicBytes,
 } from '../../packages/business-rules/src/index.js';
 import { updateProfileSchema } from '../../packages/validation/src/index.js';
 import type { CartItemInput } from '../../packages/domain-types/src/index.js';
@@ -39,7 +44,7 @@ const canteenB: CartItemInput = {
   ...canteenA,
   variantId: '66666666-6666-4666-8666-666666666699',
   sellerId: '11111111-1111-4111-8111-111111111199',
-  partnerId: '22222222-2222-4222-8222-222222222299',
+  partnerId: '22222222-4222-4222-8222-222222222299',
 };
 
 describe('NIGHTBITE Business Rules & Validation', () => {
@@ -67,6 +72,51 @@ describe('NIGHTBITE Business Rules & Validation', () => {
     expect(pricing.totalPayablePaise).toBe(20900 + Math.round((11900 * 500) / 10000) + 1500);
   });
 
+  it('evaluates first-order coupon rules without negative totals', () => {
+    const coupon = {
+      code: 'WELCOME20',
+      discountType: 'PERCENT_BPS' as const,
+      discountValue: 2000,
+      maxDiscountPaise: 4000,
+      minOrderPaise: 9900,
+      firstOrderOnly: true,
+      isActive: true,
+    };
+    expect(evaluateCouponDiscount({ coupon, subtotalPaise: 20000, userPriorOrderCount: 0 }).discountPaise).toBe(4000);
+    expect(evaluateCouponDiscount({ coupon, subtotalPaise: 20000, userPriorOrderCount: 1 }).valid).toBe(false);
+  });
+
+  it('builds strictly balanced double-entry ledger lines', () => {
+    const entries = buildOrderCaptureLedgerEntries({
+      totalCapturedPaise: 22995,
+      ownedStockGrossPaise: 9000,
+      ownedStockGstPaise: 964,
+      partnerGrossPaise: 11900,
+      partnerCommissionPaise: 1428,
+      partnerNetPayablePaise: 10472,
+      sec95GstPaise: 595,
+      deliveryFeePaise: 1500,
+      discountPaise: 0,
+      partnerId: '22222222-2222-4222-8222-222222222201',
+    });
+    const debits = entries.filter((e) => e.side === 'DEBIT').reduce((s, e) => s + e.amountPaise, 0);
+    const credits = entries.filter((e) => e.side === 'CREDIT').reduce((s, e) => s + e.amountPaise, 0);
+    expect(debits).toBe(credits);
+  });
+
+  it('enforces order state machine & fresh-prep cancellation limits', () => {
+    expect(canTransitionOrderStatus('CONFIRMED', 'IN_PREPARATION')).toBe(true);
+    expect(canTransitionOrderStatus('DELIVERED', 'CANCELLED')).toBe(false);
+    expect(canCancelOrder('CONFIRMED', false)).toBe(true);
+    expect(canCancelOrder('CONFIRMED', true)).toBe(false);
+  });
+
+  it('validates magic bytes for PNG & PDF uploads and blocks spoofed files', () => {
+    expect(validateUploadMagicBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d]), 'image/png')).toBe(true);
+    expect(validateUploadMagicBytes(new Uint8Array([0x3c, 0x73, 0x63, 0x72]), 'image/png')).toBe(false);
+    expect(validateUploadMagicBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46]), 'application/pdf')).toBe(true);
+  });
+
   it('splits partner commission at configurable 12% (1200 bps)', () => {
     const split = calculatePartnerCommissionSplit(10000, 1200);
     expect(split.commissionPaise).toBe(1200);
@@ -74,22 +124,18 @@ describe('NIGHTBITE Business Rules & Validation', () => {
   });
 
   it('prevents fake discounts above 30-day lowest prior price', () => {
-    const fake = computeCompliantDiscountBadge(5000, 4500);
-    expect(fake.hasGenuineReduction).toBe(false);
+    expect(computeCompliantDiscountBadge(5000, 4500).hasGenuineReduction).toBe(false);
     const genuine = computeCompliantDiscountBadge(4500, 5000);
     expect(genuine.hasGenuineReduction).toBe(true);
     expect(genuine.percentOff).toBe(10);
   });
 
   it('checks Asia/Kolkata operating hours (18:30-22:30)', () => {
-    // 19:30 IST = 14:00 UTC
     expect(isWithinIstOperatingWindow(new Date('2026-12-11T14:00:00Z'), '18:30', '22:30')).toBe(true);
-    // 15:00 IST = 09:30 UTC
     expect(isWithinIstOperatingWindow(new Date('2026-12-11T09:30:00Z'), '18:30', '22:30')).toBe(false);
   });
 
   it('rejects mass assignment fields on profile update', () => {
-    const parsed = updateProfileSchema.safeParse({ fullName: 'Student', role: 'super_admin' });
-    expect(parsed.success).toBe(false);
+    expect(updateProfileSchema.safeParse({ fullName: 'Student', role: 'super_admin' }).success).toBe(false);
   });
 });

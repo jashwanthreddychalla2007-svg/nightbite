@@ -1,5 +1,7 @@
-import { Controller, Get, Module, NotFoundException, Param, Query } from '@nestjs/common';
+import { Controller, Delete, Get, Module, NotFoundException, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { Request } from 'express';
 import { DatabaseService } from '../../common/db/database.module.js';
+import { AuthGuard } from '../../common/guards/auth.guard.js';
 
 @Controller()
 export class CatalogController {
@@ -12,6 +14,31 @@ export class CatalogController {
        FROM categories WHERE is_active = TRUE ORDER BY sort_order ASC`,
     );
     return { categories: res.rows };
+  }
+
+  @Get('collections')
+  async listCollections() {
+    const res = await this.db.query(
+      `SELECT id, slug, title, subtitle, collection_type AS "collectionType", sort_order AS "sortOrder"
+       FROM collections WHERE is_active = TRUE ORDER BY sort_order ASC`,
+    );
+    return { collections: res.rows };
+  }
+
+  @Get('offers')
+  async listOffers() {
+    const res = await this.db.query(
+      `SELECT ci.id, ci.slug, ci.name, pv.id AS "variantId",
+              pv.selling_price_paise AS "sellingPricePaise",
+              pv.prior_30d_lowest_paise AS "prior30dLowestPaise",
+              pv.mrp_paise AS "mrpPaise"
+       FROM catalog_items ci
+       JOIN product_variants pv ON pv.catalog_item_id = ci.id AND pv.is_active = TRUE
+       WHERE ci.publication_status = 'PUBLISHED'
+         AND pv.selling_price_paise < pv.prior_30d_lowest_paise
+       ORDER BY (pv.prior_30d_lowest_paise - pv.selling_price_paise) DESC`,
+    );
+    return { offers: res.rows };
   }
 
   @Get('products')
@@ -33,6 +60,7 @@ export class CatalogController {
               pv.prior_30d_lowest_paise AS "prior30dLowestPaise",
               pv.unit_price_display AS "unitPriceDisplay", pv.pack_quantity AS "packQuantity",
               pv.net_weight_value AS "netWeightValue", pv.net_weight_unit AS "netWeightUnit",
+              pv.customization_schema AS "customizationSchema",
               ci.country_of_origin AS "countryOfOrigin", ci.ingredients_text AS "ingredientsText",
               ci.storage_requirements AS "storageRequirements",
               COALESCE(ib.quantity_sellable, 99) AS "availableQty"
@@ -59,6 +87,7 @@ export class CatalogController {
               pv.selling_price_paise AS "sellingPricePaise", pv.prior_30d_lowest_paise AS "prior30dLowestPaise",
               pv.unit_price_display AS "unitPriceDisplay", pv.pack_quantity AS "packQuantity",
               pv.net_weight_value AS "netWeightValue", pv.net_weight_unit AS "netWeightUnit",
+              pv.customization_schema AS "customizationSchema",
               s.display_name AS "sellerDisplayName", s.fssai_license_number AS "fssaiLicenseNumber",
               s.consumer_care_email AS "consumerCareEmail", s.consumer_care_phone AS "consumerCarePhone",
               s.registered_address AS "sellerAddress"
@@ -87,6 +116,36 @@ export class CatalogController {
       [campusId, query, dietary ?? null, maxPrepMinutes ? Number(maxPrepMinutes) : null],
     );
     return { results: res.rows, query };
+  }
+
+  @Get('favorites')
+  @UseGuards(AuthGuard)
+  async listFavorites(@Req() req: Request) {
+    const res = await this.db.query(
+      `SELECT ci.id, ci.slug, ci.name FROM favorites f JOIN catalog_items ci ON ci.id = f.catalog_item_id WHERE f.user_id = $1`,
+      [req.principal!.userId],
+    );
+    return { favorites: res.rows };
+  }
+
+  @Post('favorites/:catalogItemId')
+  @UseGuards(AuthGuard)
+  async addFavorite(@Req() req: Request, @Param('catalogItemId') catalogItemId: string) {
+    await this.db.query(
+      `INSERT INTO favorites (user_id, catalog_item_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [req.principal!.userId, catalogItemId],
+    );
+    return { saved: true };
+  }
+
+  @Delete('favorites/:catalogItemId')
+  @UseGuards(AuthGuard)
+  async removeFavorite(@Req() req: Request, @Param('catalogItemId') catalogItemId: string) {
+    await this.db.query(`DELETE FROM favorites WHERE user_id = $1 AND catalog_item_id = $2`, [
+      req.principal!.userId,
+      catalogItemId,
+    ]);
+    return { removed: true };
   }
 }
 

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Module, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Module, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { DatabaseService } from '../../common/db/database.module.js';
 import { AuthGuard } from '../../common/guards/auth.guard.js';
@@ -6,7 +6,7 @@ import { Roles, RolesGuard } from '../../common/guards/roles.guard.js';
 
 @Controller('admin')
 @UseGuards(AuthGuard, RolesGuard)
-@Roles('super_admin', 'operations_manager', 'security_admin')
+@Roles('super_admin', 'operations_manager', 'security_admin', 'campus_manager')
 export class AdminController {
   constructor(private readonly db: DatabaseService) {}
 
@@ -14,6 +14,44 @@ export class AdminController {
   async getSettings() {
     const res = await this.db.query(`SELECT key, value_json AS "value", description, is_public AS "isPublic" FROM application_settings ORDER BY key ASC`);
     return { settings: res.rows };
+  }
+
+  @Put('settings/:key')
+  @Roles('super_admin')
+  async updateSetting(@Req() req: Request, @Param('key') key: string, @Body() body: { value: Record<string, unknown> }) {
+    await this.db.query(
+      `UPDATE application_settings SET value_json = $2::jsonb, updated_by = $3, updated_at = NOW() WHERE key = $1`,
+      [key, JSON.stringify(body.value), req.principal!.userId],
+    );
+    await this.db.query(
+      `INSERT INTO audit_logs (actor_id, action, resource_type, resource_id, correlation_id, diff_json)
+       VALUES ($1, 'SETTING_UPDATED', 'application_setting', $2, $3, $4::jsonb)`,
+      [req.principal!.userId, key, (req.headers['x-correlation-id'] as string) ?? 'none', JSON.stringify(body.value)],
+    );
+    return { updated: true };
+  }
+
+  @Post('feature-flags/:key')
+  @Roles('super_admin')
+  async toggleFeatureFlag(@Req() req: Request, @Param('key') key: string, @Body() body: { enabled: boolean }) {
+    await this.db.query(
+      `UPDATE feature_flags SET enabled = $2, updated_by = $3, updated_at = NOW() WHERE key = $1`,
+      [key, Boolean(body.enabled), req.principal!.userId],
+    );
+    return { updated: true };
+  }
+
+  @Get('analytics')
+  async getAnalytics() {
+    const res = await this.db.query(
+      `SELECT
+         COUNT(*)::int AS "totalOrders",
+         COUNT(*) FILTER (WHERE order_status = 'DELIVERED')::int AS "completedOrders",
+         COUNT(*) FILTER (WHERE order_status = 'CANCELLED')::int AS "cancelledOrders",
+         COALESCE(AVG(total_payable_paise) FILTER (WHERE payment_status = 'CAPTURED'), 0)::bigint AS "avgOrderValuePaise"
+       FROM orders`,
+    );
+    return { analytics: res.rows[0], isTestEnvironment: process.env.PAYMENT_MODE !== 'live' };
   }
 
   @Get('audit-logs')

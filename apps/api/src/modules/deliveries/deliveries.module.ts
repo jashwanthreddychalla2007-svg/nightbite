@@ -13,10 +13,34 @@ import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
 export class DeliveriesController {
   constructor(private readonly db: DatabaseService) {}
 
+  @Post('orders/:orderId/assign')
+  @Roles('operations_manager', 'super_admin')
+  async assignRider(@Param('orderId') orderId: string, @Body() body: { riderId: string }) {
+    return this.db.withTransaction(async (client) => {
+      const orderRes = await client.query<{ delivery_location_id: string }>(
+        `SELECT delivery_location_id FROM orders WHERE id = $1 AND payment_status = 'CAPTURED'`,
+        [orderId],
+      );
+      if (orderRes.rowCount === 0) {
+        throw new NotFoundException({ code: 'ORDER_NOT_ELIGIBLE', message: 'Paid order not found.' });
+      }
+      const delRes = await client.query<{ id: string }>(
+        `INSERT INTO deliveries (order_id, rider_id, delivery_location_id, delivery_status, assigned_at, pii_access_expires_at)
+         VALUES ($1, $2, $3, 'ASSIGNED', NOW(), NOW() + INTERVAL '2 hours')
+         ON CONFLICT (order_id) DO UPDATE SET rider_id = EXCLUDED.rider_id, delivery_status = 'ASSIGNED', assigned_at = NOW()
+         RETURNING id`,
+        [orderId, body.riderId, orderRes.rows[0]!.delivery_location_id],
+      );
+      await client.query(`INSERT INTO delivery_events (delivery_id, event_type, notes) VALUES ($1, 'RIDER_ASSIGNED', 'Assigned by operations')`, [
+        delRes.rows[0]!.id,
+      ]);
+      return { deliveryId: delRes.rows[0]!.id, assigned: true };
+    });
+  }
+
   @Get('rider/assigned')
   @Roles('rider', 'operations_manager', 'super_admin')
   async getAssignedDeliveries(@Req() req: Request) {
-    // Only exposes masked customer contact while active; expires PII access once delivered
     const res = await this.db.query(
       `SELECT d.id, d.order_id AS "orderId", o.order_number AS "orderNumber",
               d.delivery_status AS "deliveryStatus", dl.label AS "handoverLabel",
@@ -39,6 +63,53 @@ export class DeliveriesController {
     return { deliveries: res.rows };
   }
 
+  @Get('rider/earnings')
+  @Roles('rider', 'operations_manager', 'super_admin')
+  async getRiderEarnings(@Req() req: Request) {
+    const res = await this.db.query(
+      `SELECT COUNT(*) FILTER (WHERE d.delivery_status = 'DELIVERED')::int AS "completedCount",
+              COALESCE(SUM(d.rider_payout_paise) FILTER (WHERE d.delivery_status = 'DELIVERED'), 0)::bigint AS "totalEarningsPaise"
+       FROM deliveries d
+       JOIN riders r ON r.id = d.rider_id
+       WHERE r.user_id = $1`,
+      [req.principal!.userId],
+    );
+    return { earnings: res.rows[0] };
+  }
+
+  @Post(':deliveryId/pickup')
+  @Roles('rider', 'operations_manager', 'super_admin')
+  async confirmPickup(@Req() req: Request, @Param('deliveryId') deliveryId: string) {
+    const res = await this.db.query<{ order_id: string }>(
+      `UPDATE deliveries SET delivery_status = 'OUT_FOR_DELIVERY', picked_up_at = NOW()
+       WHERE id = $1 AND delivery_status IN ('ASSIGNED', 'PICKING_UP')
+       RETURNING order_id`,
+      [deliveryId],
+    );
+    if (res.rowCount! > 0) {
+      await this.db.query(`UPDATE orders SET order_status = 'OUT_FOR_DELIVERY' WHERE id = $1`, [res.rows[0]!.order_id]);
+      await this.db.query(
+        `INSERT INTO delivery_events (delivery_id, event_type, created_by) VALUES ($1, 'PICKUP_CONFIRMED', $2)`,
+        [deliveryId, req.principal!.userId],
+      );
+    }
+    return { outForDelivery: true };
+  }
+
+  @Post(':deliveryId/fail')
+  @Roles('rider', 'operations_manager', 'super_admin')
+  async reportFailure(@Req() req: Request, @Param('deliveryId') deliveryId: string, @Body() body: { reason: string }) {
+    await this.db.query(
+      `UPDATE deliveries SET delivery_status = 'FAILED', failure_reason = $2, pii_access_expires_at = NOW() WHERE id = $1`,
+      [deliveryId, String(body.reason ?? 'Customer unreachable at handover').slice(0, 200)],
+    );
+    await this.db.query(
+      `INSERT INTO delivery_events (delivery_id, event_type, notes, created_by) VALUES ($1, 'DELIVERY_FAILED', $2, $3)`,
+      [deliveryId, String(body.reason ?? '').slice(0, 200), req.principal!.userId],
+    );
+    return { failed: true };
+  }
+
   @Post(':deliveryId/issue-otp')
   @Roles('rider', 'operations_manager', 'super_admin')
   async issueHandoverOtp(@Param('deliveryId') deliveryId: string) {
@@ -54,7 +125,6 @@ export class DeliveriesController {
       [deliveryId, otpHash],
     );
 
-    // Queue notification to customer via outbox; never return plain OTP to rider endpoint
     await this.db.query(
       `INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload_json)
        VALUES ('delivery', $1, 'DELIVERY_OTP_ISSUED', $2::jsonb)`,

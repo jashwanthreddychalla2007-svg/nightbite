@@ -58,10 +58,18 @@ export class NightbiteApiClient {
     });
   }
 
+  applyCoupon(couponCode: string) {
+    return this.request<{ applied: boolean; couponCode: string; discountPaise: number }>('/cart/coupon', {
+      method: 'POST',
+      body: JSON.stringify({ couponCode }),
+    });
+  }
+
   checkout(body: {
     campusId: string;
     hostelId: string;
     deliveryLocationId: string;
+    couponCode?: string;
     paymentProvider: 'razorpay' | 'cashfree' | 'sandbox_mock';
     idempotencyKey: string;
     customerNote?: string;
@@ -73,6 +81,31 @@ export class NightbiteApiClient {
       amountPaise: number;
       testMode: boolean;
     }>('/orders/checkout', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  cancelOrder(orderId: string, reason: string) {
+    return this.request<{ cancelled: boolean; refundRequired: boolean }>(`/orders/${orderId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  }
+
+  getOrderInvoice(orderId: string) {
+    return this.request<{ order: Record<string, unknown>; invoices: Array<Record<string, unknown>> }>(`/orders/${orderId}/invoice`);
+  }
+
+  createSupportTicket(body: { orderId?: string; category: string; subject: string; message: string }) {
+    return this.request<{ ticketId: string; ticketNumber: string }>('/support/tickets', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  requestAccountDeletion(body: { confirmationPhrase: 'DELETE MY NIGHTBITE ACCOUNT'; channel: 'web_authenticated' | 'web_external' | 'android_app' }) {
+    return this.request<{ deleted: boolean; message: string }>('/privacy/account-deletion', {
       method: 'POST',
       body: JSON.stringify(body),
     });

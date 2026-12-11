@@ -7,7 +7,8 @@ import { formatInrPaise } from '@nightbite/localization';
 export default function RiderPortalPage() {
   const [online, setOnline] = useState(true);
   const [otpInput, setOtpInput] = useState('');
-  const [status, setStatus] = useState<'ASSIGNED' | 'PICKED_UP' | 'DELIVERED'>('ASSIGNED');
+  const [status, setStatus] = useState<'ASSIGNED' | 'PICKED_UP' | 'DELIVERED' | 'FAILED'>('ASSIGNED');
+  const [failReason, setFailReason] = useState('');
   const [otpError, setOtpError] = useState<string | null>(null);
 
   const handleVerifyOtp = (e: React.FormEvent) => {
@@ -41,7 +42,7 @@ export default function RiderPortalPage() {
           <p><strong>Stop 1:</strong> BH13 Pilot Micro-Stockroom (Sealed Crate)</p>
           <p><strong>Stop 2:</strong> Hostel Courtyard Kitchen (Canteen Counter 1)</p>
           <p><strong>Handover:</strong> BH13 Main Security Gate</p>
-          <p><strong>Customer:</strong> {status === 'DELIVERED' ? 'REDACTED (PII Expired)' : 'A*** (Masked Contact)'}</p>
+          <p><strong>Customer:</strong> {status === 'DELIVERED' || status === 'FAILED' ? 'REDACTED (PII Expired)' : 'A*** (Masked Contact)'}</p>
         </div>
 
         {status === 'ASSIGNED' && (
@@ -49,20 +50,31 @@ export default function RiderPortalPage() {
         )}
 
         {status === 'PICKED_UP' && (
-          <form onSubmit={handleVerifyOtp} className="space-y-2 pt-2 border-t border-[var(--nb-border)]">
-            <label htmlFor="rider-otp" className="block text-xs font-bold">Enter 6-Digit Handover OTP (Max 5 Attempts)</label>
-            <input
-              id="rider-otp"
-              inputMode="numeric"
-              maxLength={6}
-              value={otpInput}
-              onChange={(e) => setOtpInput(e.target.value)}
-              placeholder="000000"
-              className="w-full rounded-xl border border-[var(--nb-border)] bg-[var(--nb-bg)] px-3 py-2 text-center text-lg font-bold tracking-widest"
-            />
-            {otpError && <p className="text-xs text-[var(--nb-danger)]">{otpError}</p>}
-            <NbButton type="submit" className="w-full">Verify OTP &amp; Complete Handover</NbButton>
-          </form>
+          <div className="space-y-3 pt-2 border-t border-[var(--nb-border)]">
+            <form onSubmit={handleVerifyOtp} className="space-y-2">
+              <label htmlFor="rider-otp" className="block text-xs font-bold">Enter 6-Digit Handover OTP (Max 5 Attempts)</label>
+              <input
+                id="rider-otp"
+                inputMode="numeric"
+                maxLength={6}
+                value={otpInput}
+                onChange={(e) => setOtpInput(e.target.value)}
+                placeholder="000000"
+                className="w-full rounded-xl border border-[var(--nb-border)] bg-[var(--nb-bg)] px-3 py-2 text-center text-lg font-bold tracking-widest"
+              />
+              {otpError && <p className="text-xs text-[var(--nb-danger)]">{otpError}</p>}
+              <NbButton type="submit" className="w-full">Verify OTP &amp; Complete Handover</NbButton>
+            </form>
+            <div className="flex gap-2 pt-2 border-t border-[var(--nb-border)]">
+              <input
+                value={failReason}
+                onChange={(e) => setFailReason(e.target.value)}
+                placeholder="Failure reason (e.g. unreachable)"
+                className="flex-1 rounded-xl border border-[var(--nb-border)] bg-[var(--nb-bg)] px-2.5 py-1.5 text-xs"
+              />
+              <NbButton size="sm" variant="danger" onClick={() => setStatus('FAILED')}>Report Failed</NbButton>
+            </div>
+          </div>
         )}
       </section>
 

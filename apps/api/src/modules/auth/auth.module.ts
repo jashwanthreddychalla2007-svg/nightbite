@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Module, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Module, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { createHmac } from 'node:crypto';
 import { loginSchema, registerSchema, updateProfileSchema } from '@nightbite/validation';
+import type { RoleCode } from '@nightbite/domain-types';
 import { DatabaseService } from '../../common/db/database.module.js';
 import { AuthGuard } from '../../common/guards/auth.guard.js';
 import { RateLimitGuard } from '../../common/guards/rate-limit.guard.js';
@@ -13,8 +15,6 @@ export class AuthController {
   @Post('register')
   @UseGuards(RateLimitGuard)
   async register(@Body(new ZodValidationPipe(registerSchema)) body: ReturnType<typeof registerSchema.parse>) {
-    // Registration integrates with Supabase Auth PKCE/Email in staging/prod.
-    // Returns uniform non-enumerating response and persists consent_records explicitly.
     const existing = await this.db.query<{ id: string }>('SELECT id FROM profiles WHERE email = $1', [body.email]);
     if (existing.rowCount === 0) {
       const inserted = await this.db.query<{ id: string }>(
@@ -42,11 +42,62 @@ export class AuthController {
   @Post('login')
   @UseGuards(RateLimitGuard)
   async login(@Body(new ZodValidationPipe(loginSchema)) _body: ReturnType<typeof loginSchema.parse>) {
-    // In production, delegates credential verification to Supabase Auth (never stores plain passwords).
     return {
       provider: 'supabase_auth',
       message: 'Authenticate via Supabase Auth PKCE flow or configured OTP provider.',
     };
+  }
+
+  /**
+   * Sandbox/development session helper for automated tests and local review only.
+   * Hard-blocked whenever NODE_ENV === 'production'.
+   */
+  @Post('dev-session')
+  @UseGuards(RateLimitGuard)
+  async createDevSession(
+    @Body() body: { email: string; role?: RoleCode; mfaVerified?: boolean },
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenException({ code: 'DEV_SESSION_DISABLED', message: 'Disabled in production.' });
+    }
+    const email = String(body.email ?? 'demo.student@nightbite.local').trim().toLowerCase();
+    const role: RoleCode = body.role ?? 'customer';
+    const existing = await this.db.query<{ id: string }>('SELECT id FROM profiles WHERE email = $1', [email]);
+    let userId: string;
+    if (existing.rowCount === 0) {
+      const created = await this.db.query<{ id: string }>(
+        `INSERT INTO profiles (email, full_name) VALUES ($1, $2) RETURNING id`,
+        [email, 'Demo User (Sandbox)'],
+      );
+      userId = created.rows[0]!.id;
+      await this.db.query('INSERT INTO user_preferences (user_id) VALUES ($1) ON CONFLICT DO NOTHING', [userId]);
+    } else {
+      userId = existing.rows[0]!.id;
+    }
+
+    const token = this.signDevJwt({
+      sub: userId,
+      roles: [role],
+      aal: body.mfaVerified ? 'aal2' : 'aal1',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    });
+
+    res.cookie('nb_access_token', token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: false,
+      maxAge: 3600 * 1000,
+    });
+
+    return { accessToken: token, userId, role, sandbox: true };
+  }
+
+  @Post('forgot-password')
+  @UseGuards(RateLimitGuard)
+  forgotPassword(@Body() _body: { email: string }) {
+    // Uniform non-enumerating response
+    return { accepted: true, message: 'If an account matches that email, recovery instructions have been dispatched.' };
   }
 
   @Post('logout-all')
@@ -89,6 +140,14 @@ export class AuthController {
       [req.principal!.userId, body.fullName ?? null, body.phoneE164 ?? null],
     );
     return { updated: true };
+  }
+
+  private signDevJwt(payload: Record<string, unknown>): string {
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const secret = process.env.SUPABASE_JWT_SECRET ?? 'dev-only-jwt-secret-change-me';
+    const sig = createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
+    return `${header}.${body}.${sig}`;
   }
 }
 
