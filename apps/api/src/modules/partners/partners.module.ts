@@ -13,7 +13,7 @@ export class PartnersController {
   @Get(':partnerId/orders')
   async listPartnerOrders(@Req() req: Request, @Param('partnerId') partnerId: string) {
     // Enforce partner-specific tenant isolation unless operations/super_admin
-    const isAdminOrOps = req.principal!.roles.some((r) => r === 'operations_manager' || r === 'super_admin');
+    const isAdminOrOps = req.principal!.roles.some((r: string) => r === 'operations_manager' || r === 'super_admin');
     if (!isAdminOrOps && req.principal!.partnerScopeId !== partnerId) {
       throw new ForbiddenException({ code: 'CROSS_PARTNER_DENIED', message: 'Cannot access another partner orders.' });
     }

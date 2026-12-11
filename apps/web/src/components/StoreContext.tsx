@@ -65,7 +65,7 @@ interface StoreContextValue {
   selectedHostel: HostelDeliveryPoint;
   setSelectedHostel: (h: HostelDeliveryPoint) => void;
   cartItems: CartItemInput[];
-  addToCart: (product: CatalogProductView, customizations?: Record<string, string>) => { ok: boolean; error?: string };
+  addToCart: (product: CatalogProductView, customizations?: Record<string, string>) => { ok: boolean; error?: string | undefined };
   decrementFromCart: (variantId: string) => void;
   clearCart: () => void;
   appliedCoupon: string | null;
@@ -173,7 +173,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const addToCart = (
     product: CatalogProductView,
     customizations: Record<string, string> = {},
-  ): { ok: boolean; error?: string } => {
+  ): { ok: boolean; error?: string | undefined } => {
     const custKey = JSON.stringify(customizations);
     const existing = cartItems.find(
       (i) => i.variantId === product.variantId && JSON.stringify(i.customizations ?? {}) === custKey,

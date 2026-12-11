@@ -7,11 +7,11 @@ export interface AuthenticatedPrincipal {
   userId: string;
   roles: RoleCode[];
   mfaVerified: boolean;
-  campusScopeId?: string;
-  partnerScopeId?: string;
+  campusScopeId?: string | undefined;
+  partnerScopeId?: string | undefined;
 }
 
-declare module 'express-serve-static-core' {
+declare module 'express' {
   interface Request {
     principal?: AuthenticatedPrincipal;
   }
