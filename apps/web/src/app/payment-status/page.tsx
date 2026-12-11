@@ -1,13 +1,13 @@
 'use client';
 
-import React from 'react';
+import React, { Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { CheckCircle2 } from 'lucide-react';
 import { NbButton } from '@nightbite/web-ui';
 import { useStore } from '@/components/StoreContext';
 
-export default function PaymentStatusPage() {
+function PaymentStatusContent() {
   const params = useSearchParams();
   const orderId = params.get('orderId');
   const { orders } = useStore();
@@ -39,5 +39,13 @@ export default function PaymentStatusPage() {
         <Link href="/orders"><NbButton variant="secondary" size="lg">Order History</NbButton></Link>
       </div>
     </div>
+  );
+}
+
+export default function PaymentStatusPage() {
+  return (
+    <Suspense fallback={<div className="mx-auto max-w-xl px-4 py-12 text-center text-sm">Loading payment status...</div>}>
+      <PaymentStatusContent />
+    </Suspense>
   );
 }

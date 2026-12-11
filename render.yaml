@@ -1,0 +1,73 @@
+# Render Infrastructure-as-Code Blueprint for NIGHTBITE
+# Deploy via: Render Dashboard -> Blueprints -> New Blueprint Instance
+# Region note: Singapore is Render's closest region to India; use Supabase Mumbai (ap-south-1) for Indian data localization.
+
+services:
+  - type: web
+    name: nightbite-api
+    runtime: docker
+    dockerfilePath: ./infrastructure/docker/Dockerfile.api
+    dockerContext: .
+    region: singapore
+    plan: starter
+    healthCheckPath: /api/v1/health/live
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: Asia/Kolkata
+      - key: PORT
+        value: "4000"
+      - key: PAYMENT_MODE
+        value: sandbox
+      - key: ALLOW_TEST_PAYMENT_SIMULATION
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: WEB_BASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_JWT_SECRET
+        generateValue: true
+      - key: SESSION_COOKIE_SECRET
+        generateValue: true
+      - key: DELIVERY_OTP_HMAC_SECRET
+        generateValue: true
+
+  - type: worker
+    name: nightbite-worker
+    runtime: docker
+    dockerfilePath: ./infrastructure/docker/Dockerfile.worker
+    dockerContext: .
+    region: singapore
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: Asia/Kolkata
+      - key: DATABASE_URL
+        sync: false
+
+  - type: web
+    name: nightbite-web
+    runtime: docker
+    dockerfilePath: ./infrastructure/docker/Dockerfile.web
+    dockerContext: .
+    region: singapore
+    plan: starter
+    healthCheckPath: /
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TZ
+        value: Asia/Kolkata
+      - key: PORT
+        value: "3000"
+      - key: NEXT_PUBLIC_API_BASE_URL
+        sync: false

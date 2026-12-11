@@ -1,23 +1,19 @@
-FROM node:22-alpine AS base
+FROM node:22-alpine AS builder
 RUN corepack enable && corepack prepare pnpm@10.6.0 --activate
 WORKDIR /app
 
-COPY pnpm-workspace.yaml package.json tsconfig.base.json ./
-COPY packages/domain-types/package.json packages/domain-types/
-COPY packages/validation/package.json packages/validation/
-COPY packages/business-rules/package.json packages/business-rules/
-COPY packages/configuration/package.json packages/configuration/
-COPY apps/api/package.json apps/api/
-
-RUN pnpm install --frozen-lockfile || pnpm install
-
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
 COPY packages/ packages/
 COPY apps/api/ apps/api/
 
+RUN pnpm install --frozen-lockfile --filter @nightbite/api...
 RUN pnpm --filter @nightbite/api... build
 
+FROM node:22-alpine AS runner
+WORKDIR /app
 ENV NODE_ENV=production
 ENV TZ=Asia/Kolkata
+COPY --from=builder /app /app
 EXPOSE 4000
 USER node
 CMD ["node", "apps/api/dist/main.js"]

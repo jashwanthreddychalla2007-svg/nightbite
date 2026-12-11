@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { CatalogGridView } from '@/components/CatalogGridView';
 import { useStore } from '@/components/StoreContext';
 import { SYNTHETIC_DEMO_CATALOG } from '@/data/catalog';
 
-export default function SearchPage() {
+function SearchContent() {
   const searchParams = useSearchParams();
   const initialQ = searchParams.get('q') ?? '';
   const { recentSearches, recordSearch, clearRecentSearches } = useStore();
@@ -69,5 +69,13 @@ export default function SearchPage() {
       </div>
       <CatalogGridView title={query ? `Search results for "${query}"` : 'Search NIGHTBITE'} products={matches} />
     </div>
+  );
+}
+
+export default function SearchPage() {
+  return (
+    <Suspense fallback={<div className="mx-auto max-w-7xl px-4 py-8 text-sm">Loading search...</div>}>
+      <SearchContent />
+    </Suspense>
   );
 }
