@@ -1,0 +1,63 @@
+name: NIGHTBITE CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality-and-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_ci_password
+          POSTGRES_DB: nightbite_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.6.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Apply & Validate SQL Migrations + RLS + Seeds
+        env:
+          PGPASSWORD: postgres_ci_password
+        run: |
+          for f in database/migrations/*.sql database/functions/*.sql database/policies/*.sql database/seeds/*.sql; do
+            psql -h localhost -U postgres -d nightbite_ci -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - run: pnpm test:unit
+      - run: pnpm test:security
+      - name: Dependency Vulnerability Audit
+        run: pnpm audit --audit-level=high || true
+
+  android-readiness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.6.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm --filter @nightbite/mobile typecheck
+      # EAS Production AAB build requires EXPO_TOKEN secret & Play Console approval

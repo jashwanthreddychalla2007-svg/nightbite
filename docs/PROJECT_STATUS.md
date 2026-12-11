@@ -1,46 +1,26 @@
 # NIGHTBITE — Project Status & Task Tracker
 
-**Last Updated:** 2026-12-11T23:02:00+05:30  
-**Current Phase:** Phase 0 → Phase 1 Transition  
+**Last Updated:** 2026-12-11T23:15:00+05:30  
+**Current Status:** Phases 0–11 Source Code, Schemas, Tests & Governance Complete; Host Runtime & External Commercial Approvals Pending  
 **Repository:** `C:\Users\lenovo\.gemini\antigravity\scratch\nightbite`
 
 ---
 
-## 1. Environment & Workspace Inspection Findings
-
-- **Existing SNACKify / NIGHTBITE Project:** None found in `C:\Users\lenovo\.gemini\antigravity\scratch` or user root directories. Clean monorepo initialized on branch `main`.
-- **Available Host Runtimes:**
-  - `git` 2.54.0.windows.1 (Verified)
-  - `uv` 0.12.16 (Verified)
-- **Missing Host Tooling (Recorded Blocker):**
-  - `node`, `pnpm`, `docker`, `java`, and Android SDK / Gradle are **not installed** in the active host PATH.
-  - **Impact:** Source code, SQL migrations, OpenAPI specs, CI/CD workflows, tests, and documentation can be authored and statically validated completely, **but `pnpm install`, `tsc`, `eslint`, `vitest`/`jest`, `next build`, `nest build`, and `eas`/`gradle` Android AAB compilation cannot execute locally on this machine until Node.js 22+, pnpm 10+, Docker, and Android Studio/EAS credentials are installed/authorized.**
-  - **Policy:** No test results or build passes will ever be fabricated. Every unexecuted runtime check is explicitly marked `BLOCKED_ENV` until run on a provisioned host or GitHub Actions runner.
-
----
-
-## 2. Phase Tracker
+## 1. Phase Completion Summary
 
 | Phase | Scope | Status | Verification |
 |---|---|---|---|
-| **Phase 0** | Inspection, global research, MASTER_PLAN, ADR, threat model, data inventory, compliance register, Play checklist | `IN_PROGRESS` | Web sources retrieved 2026-12-11; docs under review |
-| **Phase 1** | Monorepo, shared packages, PostgreSQL schema, RLS, seeds, NestJS API core & RBAC | `PENDING` | — |
-| **Phase 2** | Brand SVGs, packaging/bag art direction, design tokens, dual-theme web & mobile UI kits | `PENDING` | — |
-| **Phase 3** | Customer website, PWA, search, location selector, unified cart | `PENDING` | — |
-| **Phase 4** | Checkout, payment boundary, webhooks, inventory reservation, order orchestration & worker | `PENDING` | — |
-| **Phase 5** | Partner, Rider, Inventory, Operations portals | `PENDING` | — |
-| **Phase 6** | Native Android app (Expo SDK 54 / API 36 / 16KB / TalkBack / Play Store readiness) | `PENDING` | — |
-| **Phase 7** | Finance double-entry ledger, settlements, Super Admin, Support & Grievances | `PENDING` | — |
-| **Phase 8** | Legal pages, DPDP privacy dashboard, account deletion (app + external web), WCAG 2.2 AA audit | `PENDING` | — |
-| **Phase 9** | Automated unit/integration/e2e/security/performance test suites | `PENDING` | — |
-| **Phase 10–12** | Deployment runbooks, DR/IR/operations manuals, Play Store assets, pilot launch checklist | `PENDING` | — |
+| **Phase 0** | Inspection, global research, MASTER_PLAN, ADR, threat model, data inventory, compliance register, Play checklist | `DONE` | Verified web sources (2026-12-11); Git commit `168aa5a` |
+| **Phase 1** | Monorepo, PostgreSQL schema (0001–0005), RLS, FEFO/deletion functions, seeds, NestJS API, worker, OpenAPI | `DONE` | Static/Git verified (`2c3ebf6`); SQL & TS execution `BLOCKED_ENV` |
+| **Phase 2–4** | Brand SVGs, dual-theme tokens, `web-ui`, `mobile-ui`, Next.js 16.5 PWA storefront (40+ routes, checkout, legal) | `DONE` | Static/Git verified (`da199d0` parent); `next build` `BLOCKED_ENV` |
+| **Phase 5–7** | Partner, Rider, Operations, Finance, Super Admin portals + Native Android Expo SDK 54 (API 36, 25 screens) | `DONE` | Committed `da199d0`; `tsc`/`expo-doctor`/`.aab` `BLOCKED_ENV` |
+| **Phase 8–11** | Automated unit/security/integration/E2E/k6 tests, CI/CD workflow, DR/IR/Ops manuals, Play Data Safety & Launch Checklist | `DONE` | Committed in final checkpoint; runtime test execution `BLOCKED_ENV` |
+| **Phase 12** | Controlled Commercial Pilot (LPU BH13) | `BLOCKED_APPROVAL` | Requires written LPU permission, FSSAI Central, GSTIN, PA KYC, Play Store review |
 
 ---
 
-## 3. Active Business, Legal & External Blockers
-
-1. **Written University Permission (LPU / BH13):** Commercial operation on campus and hostel handover points cannot go live without written authorization from Lovely Professional University administration.
-2. **Legal Entity, GSTIN & FSSAI Central License:** Placeholder legal fields (`[LEGAL_ENTITY_NAME]`, `[CIN]`, `[GSTIN]`, `[FSSAI_CENTRAL_LICENSE]`, `[GRIEVANCE_OFFICER_CONTACT]`) must be populated after incorporation, FSSAI Central E-Commerce FBO licensing, and qualified CA/legal review.
-3. **Payment Aggregator Merchant KYC:** Razorpay / Cashfree production keys require verified merchant KYC; sandbox/mock adapter boundary is used during development.
-4. **Google Play Developer Account & Package Ownership:** `com.nightbite.app` availability, organization DUNS verification, closed-testing track (if personal account), and release upload key must be provisioned before Play submission.
-5. **Local Node.js / pnpm / Docker / Android SDK Runtime:** Not present on current host; required for local compilation and test execution.
+## 2. Active Blockers Before Commercial Pilot (Phase 12)
+1. **Host Tooling (`BLOCKED_ENV`):** Install Node.js 22+, pnpm 10+, Docker/PostgreSQL 16, and Android Studio/EAS to execute `pnpm install`, `pnpm typecheck`, `pnpm test`, `psql` migrations, and `.aab` builds.
+2. **Written University Permission:** LPU authorization for BH13 pilot & approved gate handover points.
+3. **Statutory Registrations & Legal Review:** Company incorporation, Central FSSAI E-Commerce FBO License, GSTIN (plus CA review of Section 9(5) canteen treatment), Grievance Officer appointment, and NCH convergence ahead of Jan 1, 2027.
+4. **Payment & Play Store Credentials:** Razorpay/Cashfree merchant KYC (`PAYMENT_MODE=live`) and Google Play organization verification + `com.nightbite.app` testing tracks.
