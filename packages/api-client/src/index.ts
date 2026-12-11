@@ -1,0 +1,80 @@
+import type { CampusLocationSummary, CatalogProductView, HostelDeliveryPoint } from '@nightbite/domain-types';
+
+export interface NightbiteClientOptions {
+  baseUrl: string;
+  getToken?: () => Promise<string | null> | string | null;
+}
+
+export class NightbiteApiClient {
+  constructor(private readonly options: NightbiteClientOptions) {}
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const token = await this.options.getToken?.();
+    const headers = new Headers(init.headers);
+    headers.set('Content-Type', 'application/json');
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+
+    const res = await fetch(`${this.options.baseUrl.replace(/\/$/, '')}${path}`, {
+      ...init,
+      headers,
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+      throw new Error(errBody?.error?.message ?? `HTTP_${res.status}`);
+    }
+    return (await res.json()) as T;
+  }
+
+  getCampuses() {
+    return this.request<{ campuses: CampusLocationSummary[] }>('/campuses');
+  }
+
+  getHostels(campusId?: string) {
+    const qs = campusId ? `?campusId=${encodeURIComponent(campusId)}` : '';
+    return this.request<{ hostels: HostelDeliveryPoint[] }>(`/hostels${qs}`);
+  }
+
+  getProducts(params: { campusId?: string; category?: string; dietary?: string; source?: string } = {}) {
+    const sp = new URLSearchParams();
+    if (params.campusId) sp.set('campusId', params.campusId);
+    if (params.category) sp.set('category', params.category);
+    if (params.dietary) sp.set('dietary', params.dietary);
+    if (params.source) sp.set('source', params.source);
+    const qs = sp.toString();
+    return this.request<{ products: CatalogProductView[] }>(`/products${qs ? `?${qs}` : ''}`);
+  }
+
+  searchCatalog(campusId: string, query: string, dietary?: string) {
+    const sp = new URLSearchParams({ campusId, q: query });
+    if (dietary) sp.set('dietary', dietary);
+    return this.request<{ results: Array<{ catalog_item_id: string; name: string; slug?: string }> }>(`/search?${sp.toString()}`);
+  }
+
+  addToCart(body: { campusId: string; variantId: string; quantity: number; customizations?: Record<string, string> }) {
+    return this.request<{ added: boolean; cartId: string; pickupPointCount: number }>('/cart/items', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  checkout(body: {
+    campusId: string;
+    hostelId: string;
+    deliveryLocationId: string;
+    paymentProvider: 'razorpay' | 'cashfree' | 'sandbox_mock';
+    idempotencyKey: string;
+    customerNote?: string;
+  }) {
+    return this.request<{
+      orderId: string;
+      orderNumber: string;
+      providerOrderId: string;
+      amountPaise: number;
+      testMode: boolean;
+    }>('/orders/checkout', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+}

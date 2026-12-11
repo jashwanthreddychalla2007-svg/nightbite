@@ -1,0 +1,168 @@
+openapi: 3.1.0
+info:
+  title: NIGHTBITE Campus Commerce API
+  version: 1.0.0
+  description: >
+    Versioned REST API (/api/v1) powering the NIGHTBITE customer storefront, native Android app,
+    canteen partner portal, rider portal, inventory/operations, finance ledger, and super admin console.
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local Development
+paths:
+  /health/live:
+    get:
+      summary: Liveness probe
+      responses:
+        "200": { description: Service alive }
+  /health/ready:
+    get:
+      summary: Database readiness probe
+      responses:
+        "200": { description: Database connected }
+  /auth/register:
+    post:
+      summary: Register account with explicit non-preselected consents
+      responses:
+        "201": { description: Uniform non-enumerating registration acceptance }
+  /auth/me:
+    get:
+      summary: Fetch authenticated profile, roles, and synced preferences
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Profile payload }
+  /campuses:
+    get:
+      summary: List active campuses
+      responses:
+        "200": { description: Campus hierarchy list }
+  /hostels:
+    get:
+      summary: List serviceable hostels and approved delivery locations
+      responses:
+        "200": { description: Hostels and handover points }
+  /serviceability/{campusId}/{hostelId}:
+    get:
+      summary: Check server-side serviceability and IST operating hours
+      responses:
+        "200": { description: Serviceability status }
+  /categories:
+    get:
+      summary: List active product categories
+      responses:
+        "200": { description: Category list }
+  /products:
+    get:
+      summary: List published products with Legal Metrology & FSSAI disclosures
+      responses:
+        "200": { description: Product list }
+  /products/{slug}:
+    get:
+      summary: Product detail page payload
+      responses:
+        "200": { description: Product details }
+  /search:
+    get:
+      summary: PostgreSQL FTS + pg_trgm typo-tolerant search
+      responses:
+        "200": { description: Ranked search results }
+  /cart:
+    get:
+      summary: Retrieve active unified cart
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Cart and items }
+  /cart/items:
+    post:
+      summary: Add item enforcing max 1 canteen partner + owned inventory rule
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Item added }
+  /orders/checkout:
+    post:
+      summary: Server-authoritative checkout with atomic FEFO reservation and payment intent
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Order & payment intent created }
+  /orders:
+    get:
+      summary: List authenticated customer orders
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Orders list }
+  /orders/{orderId}:
+    get:
+      summary: Customer-scoped order detail & status timeline
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Order details }
+  /payments/webhooks/{provider}:
+    post:
+      summary: HMAC-SHA256 verified payment webhook handler with idempotency
+      responses:
+        "200": { description: Webhook acknowledged }
+  /payments/refunds:
+    post:
+      summary: Request full or partial refund (dual-control approval)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Refund queued for approval }
+  /deliveries/rider/assigned:
+    get:
+      summary: Rider assigned deliveries with masked customer info
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Active deliveries }
+  /deliveries/{deliveryId}/verify-otp:
+    post:
+      summary: Verify expiring rate-limited 6-digit handover OTP
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Delivery completed }
+  /partners/{partnerId}/orders:
+    get:
+      summary: Partner-scoped incoming paid orders
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Partner fulfillment groups }
+  /inventory/balances:
+    get:
+      summary: Stockroom sellable, reserved, and FEFO batch balances
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Inventory balances }
+  /finance/summary:
+    get:
+      summary: Separated GMV, owned revenue, partner payable, commission, delivery fee & tax report
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Financial summary }
+  /support/tickets:
+    post:
+      summary: Create customer support / grievance ticket (48h ack / 30d resolution SLA)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "201": { description: Ticket created }
+  /privacy/export:
+    get:
+      summary: DPDP personal data export
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: JSON personal data export }
+  /privacy/account-deletion:
+    post:
+      summary: Execute verified account deletion & anonymization
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Deletion completed }
+  /admin/emergency-suspension:
+    post:
+      summary: Toggle campus emergency suspension with audit log
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Suspension updated }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

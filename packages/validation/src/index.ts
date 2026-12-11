@@ -1,0 +1,113 @@
+import { z } from 'zod';
+
+export const uuidSchema = z.string().uuid();
+export const phoneE164Schema = z.string().regex(/^\+91[6-9]\d{9}$/, 'Must be a valid Indian E.164 mobile number (+91...)');
+
+export const themePreferenceSchema = z.enum(['midnight', 'modern', 'system']);
+export const localeSchema = z.enum(['en-IN', 'hi-IN', 'te-IN', 'pa-IN']);
+
+export const registerSchema = z.object({
+  email: z.string().trim().email().max(254),
+  password: z.string().min(12).max(128),
+  fullName: z.string().trim().min(2).max(120),
+  phoneE164: phoneE164Schema.optional(),
+  acceptedTerms: z.literal(true),
+  acceptedPrivacy: z.literal(true),
+  marketingOptIn: z.boolean().default(false), // Never preselected
+  analyticsOptIn: z.boolean().default(false),
+});
+
+export const loginSchema = z.object({
+  email: z.string().trim().email().max(254),
+  password: z.string().min(1).max(128),
+});
+
+export const updateProfileSchema = z
+  .object({
+    fullName: z.string().trim().min(2).max(120).optional(),
+    phoneE164: phoneE164Schema.optional(),
+  })
+  .strict(); // Rejects mass assignment fields like role or accountStatus
+
+export const updatePreferencesSchema = z
+  .object({
+    themePreference: themePreferenceSchema.optional(),
+    locale: localeSchema.optional(),
+    selectedCampusId: uuidSchema.optional(),
+    selectedHostelId: uuidSchema.optional(),
+    selectedDeliveryLocationId: uuidSchema.optional(),
+  })
+  .strict();
+
+export const addCartItemSchema = z
+  .object({
+    campusId: uuidSchema,
+    variantId: uuidSchema,
+    quantity: z.number().int().min(1).max(25),
+    customizations: z.record(z.string().max(64), z.string().max(160)).default({}),
+  })
+  .strict();
+
+export const checkoutCreateOrderSchema = z
+  .object({
+    campusId: uuidSchema,
+    hostelId: uuidSchema,
+    deliveryLocationId: uuidSchema,
+    couponCode: z.string().trim().toUpperCase().max(32).optional(),
+    customerNote: z.string().trim().max(240).optional(),
+    paymentProvider: z.enum(['razorpay', 'cashfree', 'sandbox_mock']).default('sandbox_mock'),
+    idempotencyKey: z.string().min(16).max(128),
+  })
+  .strict();
+
+export const verifyDeliveryOtpSchema = z
+  .object({
+    otp: z.string().regex(/^\d{6}$/, 'OTP must be 6 digits'),
+  })
+  .strict();
+
+export const createSupportTicketSchema = z
+  .object({
+    orderId: uuidSchema.optional(),
+    category: z.enum([
+      'DELAYED_ORDER',
+      'MISSING_PRODUCT',
+      'INCORRECT_PRODUCT',
+      'DAMAGED_PRODUCT',
+      'FOOD_QUALITY',
+      'PAYMENTS',
+      'REFUNDS',
+      'DELIVERY',
+      'ACCOUNT',
+      'PRIVACY_REQUEST',
+    ]),
+    subject: z.string().trim().min(5).max(140),
+    message: z.string().trim().min(10).max(2000),
+  })
+  .strict();
+
+export const accountDeletionRequestSchema = z
+  .object({
+    confirmationPhrase: z.literal('DELETE MY NIGHTBITE ACCOUNT'),
+    channel: z.enum(['web_authenticated', 'web_external', 'android_app']),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const refundRequestSchema = z
+  .object({
+    orderId: uuidSchema,
+    refundType: z.enum(['FULL', 'PARTIAL']),
+    amountPaise: z.number().int().positive(),
+    reason: z.string().trim().min(5).max(300),
+    idempotencyKey: z.string().min(16).max(128),
+  })
+  .strict();
+
+export const ALLOWED_SUPPORT_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+]);
+export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB

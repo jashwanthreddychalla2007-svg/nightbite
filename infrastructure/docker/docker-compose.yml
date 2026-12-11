@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nightbite-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev_only
+      POSTGRES_DB: nightbite_dev
+      TZ: Asia/Kolkata
+    ports:
+      - "5432:5432"
+    volumes:
+      - nightbite_pgdata:/var/lib/postgresql/data
+      - ../../database/migrations:/docker-entrypoint-initdb.d/01-migrations:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nightbite_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    container_name: nightbite-api
+    env_file:
+      - ../../.env.example
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres_dev_only@postgres:5432/nightbite_dev
+      PORT: 4000
+      TZ: Asia/Kolkata
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    container_name: nightbite-worker
+    env_file:
+      - ../../.env.example
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres_dev_only@postgres:5432/nightbite_dev
+      TZ: Asia/Kolkata
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  nightbite_pgdata:
