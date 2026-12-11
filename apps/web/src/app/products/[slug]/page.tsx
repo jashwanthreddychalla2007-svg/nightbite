@@ -1,0 +1,96 @@
+'use client';
+
+import React, { use } from 'react';
+import { notFound } from 'next/navigation';
+import { Heart, ShieldAlert } from 'lucide-react';
+import { NbButton } from '@nightbite/web-ui';
+import { computeCompliantDiscountBadge } from '@nightbite/business-rules';
+import { formatInrPaise } from '@nightbite/localization';
+import { SYNTHETIC_DEMO_CATALOG } from '@/data/catalog';
+import { useStore } from '@/components/StoreContext';
+
+export default function ProductDetailPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = use(params);
+  const product = SYNTHETIC_DEMO_CATALOG.find((p) => p.slug === slug);
+  if (!product) notFound();
+
+  const { addToCart, favorites, toggleFavorite, setCartOpen } = useStore();
+  const isFav = favorites.includes(product.id);
+  const discount = computeCompliantDiscountBadge(
+    product.disclosure.sellingPricePaise,
+    product.disclosure.prior30dLowestPaise,
+  );
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-8 space-y-8">
+      <div className="grid gap-8 md:grid-cols-2">
+        <div className="flex items-center justify-center rounded-3xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-8">
+          <img src={product.imageUrl} alt={product.name} className="h-64 w-64 object-contain" />
+        </div>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="rounded-lg bg-[var(--nb-accent)] px-2.5 py-1 text-xs font-bold text-[var(--nb-on-accent)]">
+              {product.fulfillmentSource === 'CANTEEN_FRESH' ? `Freshly Prepared · ~${product.prepTimeMinutes} min` : 'Ready from Stock'}
+            </span>
+            <button
+              type="button"
+              onClick={() => toggleFavorite(product.id)}
+              aria-label={isFav ? 'Remove from favorites' : 'Save to favorites'}
+              className="rounded-xl border border-[var(--nb-border)] p-2 hover:border-[var(--nb-primary)] cursor-pointer"
+            >
+              <Heart className={`h-5 w-5 ${isFav ? 'fill-[var(--nb-primary)] text-[var(--nb-primary)]' : ''}`} />
+            </button>
+          </div>
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold">{product.name}</h1>
+          <p className="text-sm text-[var(--nb-text-secondary)]">
+            Sold by <strong className="text-[var(--nb-text)]">{product.sellerDisplayName}</strong> · FSSAI: {product.disclosure.fssaiLicenseNumber}
+          </p>
+          <div className="flex items-baseline gap-3">
+            <span className="text-3xl font-extrabold">{formatInrPaise(product.disclosure.sellingPricePaise)}</span>
+            <span className="text-sm text-[var(--nb-text-muted)]">
+              MRP {formatInrPaise(product.disclosure.mrpPaise)} (Incl. of all taxes)
+            </span>
+          </div>
+          <p className="text-xs text-[var(--nb-text-muted)]">
+            {product.disclosure.packQuantity} · Unit Price: {product.disclosure.unitPriceDisplay}
+            {discount.hasGenuineReduction && ` · Lowest 30-day prior price: ${formatInrPaise(discount.referencePriorPricePaise)}`}
+          </p>
+          <div className="flex gap-3 pt-2">
+            <NbButton
+              size="lg"
+              onClick={() => {
+                const res = addToCart(product);
+                if (res.ok) setCartOpen(true);
+              }}
+            >
+              Add to Unified Cart
+            </NbButton>
+          </div>
+        </div>
+      </div>
+
+      {/* Mandatory Legal Metrology & Food Safety Disclosures */}
+      <section className="rounded-2xl border border-[var(--nb-border)] bg-[var(--nb-surface)] p-6 space-y-3 text-sm">
+        <h2 className="font-display text-lg font-bold">Product, Legal Metrology &amp; Food Safety Information</h2>
+        <dl className="grid gap-3 sm:grid-cols-2 text-xs">
+          <div><dt className="font-bold text-[var(--nb-text-muted)]">Generic Name</dt><dd>{product.disclosure.genericName}</dd></div>
+          <div><dt className="font-bold text-[var(--nb-text-muted)]">Net Quantity</dt><dd>{product.disclosure.netWeightValue}{product.disclosure.netWeightUnit}</dd></div>
+          <div><dt className="font-bold text-[var(--nb-text-muted)]">Country of Origin</dt><dd>{product.disclosure.countryOfOrigin}</dd></div>
+          <div><dt className="font-bold text-[var(--nb-text-muted)]">Manufacturer / Packer</dt><dd>{product.disclosure.manufacturerDetails}</dd></div>
+          <div><dt className="font-bold text-[var(--nb-text-muted)]">Consumer Care</dt><dd>{product.disclosure.consumerCareEmail} · {product.disclosure.consumerCarePhone}</dd></div>
+          <div><dt className="font-bold text-[var(--nb-text-muted)]">Storage Requirements</dt><dd>{product.disclosure.storageRequirements}</dd></div>
+        </dl>
+        <div className="pt-2 border-t border-[var(--nb-border)] text-xs">
+          <p className="font-bold text-[var(--nb-text-muted)]">Ingredients</p>
+          <p className="mt-0.5">{product.disclosure.ingredientsText}</p>
+        </div>
+        {product.disclosure.allergens.length > 0 && (
+          <div className="flex items-center gap-2 rounded-xl bg-[var(--nb-bg)] p-3 text-xs text-[var(--nb-warning)]">
+            <ShieldAlert className="h-4 w-4 shrink-0" />
+            <span>Allergen Information: Contains {product.disclosure.allergens.join(', ')}</span>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

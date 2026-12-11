@@ -1,0 +1,13 @@
+@import "tailwindcss";
+@import "@nightbite/design-tokens/tokens.css";
+
+@layer base {
+  html {
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    background-color: var(--nb-bg);
+    color: var(--nb-text);
+  }
+  h1, h2, h3, h4, .font-display {
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  }
+}
